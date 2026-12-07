@@ -33,5 +33,11 @@
     "IGUI_ApocExtractionMapUtils_ObjectivesStatus_unavailable": "Região ou facção indisponível",
     "IGUI_ApocExtractionMapUtils_ObjectivesStatus_unsupported": "Módulo de execução não instalado",
     "IGUI_ApocExtractionMapUtils_ClearDocks": "Elimine os zumbis nas docas",
-    "IGUI_ApocExtractionMapUtils_ObjectivesOptional": "Opcional"
+    "IGUI_ApocExtractionMapUtils_ObjectivesOptional": "Opcional",
+    "IGUI_ApocExtractionMapUtils_KillQuestAvailable": "Missão disponível: elimine %1 zumbis na área designada.",
+    "IGUI_ApocExtractionMapUtils_KillQuestActive": "Progresso da missão: %1/%2 zumbis eliminados.",
+    "IGUI_ApocExtractionMapUtils_KillQuestReady": "Meta atingida. Volte a falar com quem passou a missão.",
+    "IGUI_ApocExtractionMapUtils_KillQuestPending": "Missão entregue. O pagamento em créditos está pendente.",
+    "IGUI_ApocExtractionMapUtils_KillQuestPaid": "Missão concluída. A recompensa em créditos foi entregue.",
+    "IGUI_ApocExtractionMapUtils_KillQuestUnavailable": "Missão indisponível."
 }

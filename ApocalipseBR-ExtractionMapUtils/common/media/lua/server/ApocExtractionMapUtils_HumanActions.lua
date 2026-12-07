@@ -15,7 +15,7 @@ function D.executeAction(player, context, action)
     local handler = D.actions[action.id]
     if not handler then return fallback end
     local ok, result = pcall(handler, { player = player, npcKey = context.key, npcId = context.id,
-        option = context.option, sequence = context.sequence })
+        token = context.token, option = context.option, sequence = context.sequence, responsePrefix = action.responsePrefix })
     if not ok or type(result) ~= "table" or type(result.responsePool) ~= "string" then
         D.log("server", "action_failed", { action = action.id })
         return fallback

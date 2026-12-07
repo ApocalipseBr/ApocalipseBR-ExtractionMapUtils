@@ -33,5 +33,11 @@
     "IGUI_ApocExtractionMapUtils_ObjectivesStatus_unavailable": "Region or faction unavailable",
     "IGUI_ApocExtractionMapUtils_ObjectivesStatus_unsupported": "Handler not installed",
     "IGUI_ApocExtractionMapUtils_ClearDocks": "Eliminate zombies at the docks",
-    "IGUI_ApocExtractionMapUtils_ObjectivesOptional": "Optional"
+    "IGUI_ApocExtractionMapUtils_ObjectivesOptional": "Optional",
+    "IGUI_ApocExtractionMapUtils_KillQuestAvailable": "Mission available: eliminate %1 zombies in the assigned area.",
+    "IGUI_ApocExtractionMapUtils_KillQuestActive": "Mission progress: %1/%2 zombies eliminated.",
+    "IGUI_ApocExtractionMapUtils_KillQuestReady": "Target reached. Report back to the mission giver.",
+    "IGUI_ApocExtractionMapUtils_KillQuestPending": "Mission turned in. Credit reward is pending.",
+    "IGUI_ApocExtractionMapUtils_KillQuestPaid": "Mission complete. Credit reward delivered.",
+    "IGUI_ApocExtractionMapUtils_KillQuestUnavailable": "Mission unavailable."
 }

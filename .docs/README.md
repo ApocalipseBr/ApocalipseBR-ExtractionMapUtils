@@ -31,6 +31,7 @@ integration. Repository conventions live in [AGENTS.md](../AGENTS.md).
 
 Durable gameplay specifications and current behavior belong in `features/`.
 
+- [NPC zombie kill quests](features/npc-kill-quests.md): dialogue actions, kill attribution, and credit delivery.
 - [NPC actions and safehouse travel](features/npc-dialogue-actions.md): named server
   Lua handlers, pooled NPC responses and confirmed-arrival six-hour cooldown.
 

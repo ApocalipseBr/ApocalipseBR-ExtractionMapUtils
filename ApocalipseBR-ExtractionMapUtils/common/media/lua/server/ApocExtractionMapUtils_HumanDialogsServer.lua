@@ -204,7 +204,7 @@ local function engineCommand(command, player, args)
         if not ApocBRHumanAPI.dialogueComplete then
             reject(player, args, "unavailable"); ApocBRHumanAPI.finish(player, args.id, args.token); return
         end
-        actionResult = D.executeAction(player, { key = session.key, id = args.id,
+        actionResult = D.executeAction(player, { key = session.key, id = args.id, token = args.token,
             option = result.option, sequence = result.sequence }, result.action)
         local ok, completed = pcall(ApocBRHumanAPI.dialogueComplete, player, args.id, args.token,
             { sequence = result.sequence, success = actionResult.success == true,
