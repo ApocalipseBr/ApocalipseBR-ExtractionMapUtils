@@ -11,24 +11,36 @@
             "Build 42",
             "Multiplayer"
         ],
-        "excludes": []
+        "title": "ApocalipseBR - Extraction Map Utils"
     },
     "mods": {
         "ApocalipseBR-ExtractionMapUtils": {
             "name": "ApocalipseBR - Extraction Map Utils",
-            "description": "Build 42 event lobby: military fences, PostgreSQL scheduled activation with the patched server, RCON exit removal, login relocation, and map reveal. Requires ApocalipseBrRCONextension."
-        },
-        "Restless-Waters": {
-            "name": "Restless-Waters",
-            "description": ""
+            "description": "Build 42 event lobby: military fences, PostgreSQL scheduled activation with the patched server, RCON exit removal, login relocation, and map reveal. Requires ApocalipseBrRCONextension.",
+            "poster": "poster.png",
+            "icon": "icon.png",
+            "build": {
+                "modInfo": "auto-if-missing"
+            }
         },
         "AquasarYatchClub": {
             "name": "AquasarYatchClub",
-            "description": ""
+            "description": "",
+            "poster": "poster.png",
+            "icon": "icon.png",
+            "build": {
+                "modInfo": "auto-if-missing"
+            }
         },
         "ApocalipseBR-Wallet": {
             "name": "ApocalipseBR-Wallet",
-            "description": ""
+            "description": "",
+            "poster": "poster.png",
+            "icon": "icon.png",
+            "build": {
+                "modInfo": "auto-if-missing"
+            }
         }
-    }
+    },
+    "excludes": []
 }
