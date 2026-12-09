@@ -156,7 +156,11 @@ ApocBrApiBridge.request=function(endpoint,params,callback)
 end
 local P=require 'ApocWallet/PurchaseService'
 time=time+1000
-local orderId=P.buy(player,'buy1',{amount=10,reason='market.purchase',items={{type='Base.Axe',count=1}}})
+local invalidMarketQuote={amount=10,reason='market.purchase',items={{type='Base.Axe',count=1}}}
+local invalidOrder,invalidError=P.buy(player,'missing-market-cargo',invalidMarketQuote)
+check(not invalidOrder and invalidError=='INVALID_PURCHASE' and #requests==0,
+    'a market purchase without a native snapshot is rejected before debit')
+local orderId=P.buy(player,'buy1',{amount=10,reason='catalog.purchase',items={{type='Base.Axe',count=1}}})
 check(orderId and #requests==1,'purchase calls API')
 check(#world==before,'no delivery before debit success')
 player.getCurrentSquare=function() return nil end
@@ -171,12 +175,12 @@ local afterCount=0; for _ in pairs(persisted.jobs) do afterCount=afterCount+1 en
 check(jobCount==afterCount,'duplicate callback cannot queue second delivery')
 player.getCurrentSquare=function() return square end
 time=time+1000
-local failed=P.buy(player,'buy2',{amount=10,reason='market.purchase',items={{type='Base.Axe',count=1}}})
+local failed=P.buy(player,'buy2',{amount=10,reason='catalog.purchase',items={{type='Base.Axe',count=1}}})
 callbacks.request2({requestId='request2',ok=false,status=402,error='HTTP_402'})
 check(persisted.purchases[failed].state=='failed' and not persisted.purchases[failed].jobId,'rejected debit creates no delivery')
 -- Lost response and Lua reload replay the exact debit body/key.
 time=time+1000
-local retry=P.buy(player,'buy3',{amount=10,reason='market.purchase',items={{type='Base.Axe',count=1}}})
+local retry=P.buy(player,'buy3',{amount=10,reason='catalog.purchase',items={{type='Base.Axe',count=1}}})
 local firstBody=requests[3]
 check(firstBody:find('idempotencyKey',1,true),'stable key sent to backend')
 package.loaded['ApocWallet/PurchaseService']=nil
@@ -189,6 +193,20 @@ check(persisted.purchases[retry].state=='pending','stale attempt cannot finish a
 callbacks.request4({requestId='request4',ok=true,idempotencyKey=retry,transactionId='tx3'})
 time=time+1000; P.update()
 check(persisted.purchases[retry].state=='fulfilled','matching replay receipt schedules delivery')
+local incomplete={id='legacy-market-order',reason='market.purchase',owner='alice',
+    destination={x=10,y=20,z=0},items={{type='Base.Axe',count=1}},state='pending'}
+persisted.purchases[incomplete.id]=incomplete
+persisted.pendingPurchases[incomplete.id]=true
+local beforeRequests=#requests
+time=time+1000; P.update()
+check(incomplete.error=='INVALID_DELIVERY' and #requests==beforeRequests and incomplete.state=='pending',
+    'an old pending market order missing its native snapshot is held before any debit attempt')
+incomplete.state='paid'
+time=time+1000; P.update()
+check(not incomplete.jobId and incomplete.state=='paid' and persisted.pendingPurchases[incomplete.id],
+    'an already-paid market order missing its snapshot is held without a substitute delivery')
+persisted.purchases[incomplete.id]=nil
+persisted.pendingPurchases[incomplete.id]=nil
 online={}
 persisted.jobs={}
 local unattended=C.delivery('alice','unattended',{x=10,y=20,z=0},{{type='Base.Axe',count=1}})

@@ -70,8 +70,19 @@ ApocBRModEntities={character=function(p) return {status='OK',characterId=string.
     steamId='76561198000000001',sourceServerId=2} end}
 local requests,callbacks={},{}
 ApocBrApiBridge={CHARACTER_DEBIT='DEBIT',CHARACTER_CREDIT='CREDIT',isEnabled=function() return true end,
-    encodeItem=function(it) return tostring(it.id)..':'..it.condition end,
-    decodeItem=function(blob) local id,c=blob:match('(%d+):(%d+)'); return item(tonumber(id),'Base.Axe',tonumber(c)) end,
+    encodeItem=function(it)
+        local blob=tostring(it.id)..':'..it.condition
+        if it.quality then blob=blob..':'..it.quality..':'..it.charges end
+        return blob
+    end,
+    decodeItem=function(blob)
+        local id,c=blob:match('^(%d+):(%d+)')
+        if not id then return nil end
+        local it=item(tonumber(id),'Base.Axe',tonumber(c))
+        local quality,charges=blob:match('^%d+:%d+:(%d+):(%d+)$')
+        it.quality,it.charges=tonumber(quality),tonumber(charges)
+        return it
+    end,
     request=function(endpoint,body,callback)
         local id='request'..(#requests+1); requests[#requests+1]={endpoint=endpoint,body=body,id=id}; callbacks[id]=callback; return id
     end}
@@ -119,8 +130,21 @@ check(M.data().seq==1 and listing.jobId==id,'repeated post token cannot create s
 local page=command(buyer,'MarketPage',{token='page1',mode='market',page=1})
 check(#page.rows==1 and page.rows[1].price==15 and page.rows[1].count==2,'public bulletin exposes price and available stock')
 check(not page.rows[1].blob and not page.rows[1].seller,'bulletin never exposes custody or identity')
+local translated=command(buyer,'MarketPage',{token='localized',mode='market',page=1,query='Machado',nameTypes='Base.Axe'})
+check(#translated.rows==1 and translated.rows[1].id==listing.id,'local catalog includes display-name type matches')
+local malformed=command(buyer,'MarketPage',{token='bad-search-types',mode='market',page=1,query='Axe',nameTypes='Base.Axe,Base.*'})
+check(not malformed.ok and malformed.error=='INVALID','malformed type filters are rejected')
+local packed=string.rep('Base.Axe,',P.MAX_SEARCH_TYPES)..'Base.Axe'
+check(not P.searchTypeSet(packed),'type filters cannot exceed the bounded element count')
 local inv=command(seller,'MarketPage',{token='inventory1',mode='inventory',page=1})
 check(#inv.rows==0,'tuned radio excluded from posting inventory')
+local secondBlob=listing.units[2].blob
+listing.units[2].blob=nil
+local missingSnapshot=command(buyer,'MarketBuy',{token='missing-snapshot',listingId='1',count=2})
+check(missingSnapshot.error=='UNAVAILABLE' and #requests==0 and not next(M.data().transactions)
+    and listing.units[1].state=='available' and listing.units[2].state=='available',
+    'a missing market snapshot leaves all units available and creates no debit or reservation')
+listing.units[2].blob=secondBlob
 local decodeItem=ApocBrApiBridge.decodeItem
 ApocBrApiBridge.decodeItem=function(blob)
     if blob=='2:83' then return item(2,'Base.WalkieTalkie1',83) end
@@ -154,7 +178,9 @@ buyer.getCurrentSquare=function() return nil end
 time=persistent.jobs[tx.jobId].due
 Courier.update()
 check(#world==2 and world[1]:getItem().condition==37 and world[2]:getItem().condition==83,'offline delivery restores exact sold item condition instead of pristine prototypes')
-local selfItem=item(3,nil,61); seller:getInventory():add(selfItem)
+local selfItem=item(3,nil,0)
+selfItem.quality,selfItem.charges=2,3
+seller:getInventory():add(selfItem)
 command(seller,'MarketPost',{token='postself',itemIds={3},price=5})
 local selfBuy=command(seller,'MarketBuy',{token='buyself',listingId='2',count=1})
 check(selfBuy and selfBuy.kind=='reserved','self-purchase explicitly allowed for testing')
@@ -190,8 +216,16 @@ callbacks[request.id]({requestId=request.id,ok=true,idempotencyKey=selfRetry.id,
 time=time+1000; Purchase.update(); M.update()
 check(selfRetry.state=='complete' and M.data().credits[selfRetry.id].state=='pending','self-purchase completes and queues the normal seller credit')
 local delivery=persistent.jobs[selfRetry.jobId]
+local selfBlob=delivery.items[1].blob
+delivery.items[1].blob=nil
 time=delivery.due; Courier.update()
-check(#world==3 and world[3]:getItem().condition==61,'self-purchased exact item delivered after player leaves')
+check(#world==2 and delivery.state=='waiting' and delivery.placed==0,
+    'an exact delivery that loses its snapshot waits instead of spawning a new item')
+delivery.items[1].blob=selfBlob
+time=time+250; Courier.update()
+local selfResult=world[3] and world[3]:getItem()
+check(#world==3 and selfResult.condition==0 and selfResult.quality==2 and selfResult.charges==3,
+    'self-purchase restores broken condition, quality and charges after an offline delivery')
 check(P.code('Base.Axe')==P.code('Base.Axe') and P.code('Base.Axe')~=P.code('Base.Hammer'),'deterministic item codenames')
 check(P.sector(1234,5678,2)=='S012-056-N2','deterministic sector')
 -- New listings receive 7 real-world days starting when custody is published.
@@ -236,6 +270,12 @@ time=deadline+1
 package.loaded['ApocWallet/MarketService']=nil; ApocWallet.MarketService=nil
 M=require 'ApocWallet/MarketService'; M.update()
 command(seller,'MarketTune',{token='return-tune',radio={itemId=seller.radio.id}})
+local recoveryBlob=exp.units[1].blob
+exp.units[1].blob=nil
+local missingReturn=command(seller,'MarketRecover',{token='return-one',listingId=exp.id})
+check(missingReturn.error=='UNAVAILABLE' and exp.units[1].state=='available',
+    'an expired item with no snapshot stays in custody instead of yielding a fresh item')
+exp.units[1].blob=recoveryBlob
 ApocBrApiBridge.decodeItem=function() return nil end
 local incompatibleReturn=command(seller,'MarketRecover',{token='return-one',listingId=exp.id})
 check(incompatibleReturn.error=='UNAVAILABLE' and exp.units[1].state=='available',
@@ -391,8 +431,8 @@ local marked,queryArgs
 store.sharedMarket=function() return true end
 store.marketListing=function(key) return sharedListings[key],nil,true,time end
 store.beforeMarketBuy=function(key) marked=key end
-store.marketCatalog=function(mode,steam,n,query)
-    queryArgs={mode,steam,n,query}
+store.marketCatalog=function(mode,steam,n,query,nameTypes)
+    queryArgs={mode,steam,n,query,nameTypes}
     return {page=2,pages=3,listings={{id=remoteId,name='Axe',type='Base.Axe',price=55,count=1}}}
 end
 local existingIdentity=ApocBRModEntities.character
@@ -407,6 +447,9 @@ command(buyer,'MarketTune',{token='shared-tune',radio={itemId=buyer.radio.id}})
 local catalog=command(buyer,'MarketPage',{token='shared-catalog',mode='market',page=2,query='Axe: á'})
 check(catalog.page==2 and catalog.pages==3 and catalog.rows[1].id==remoteId
     and catalog.rows[1].code==P.code('Base.Axe') and queryArgs[4]=='Axe: á','shared page preserves IDs, search and database pagination')
+local sharedAlias=command(buyer,'MarketPage',{token='shared-alias',mode='market',page=2,query='Machado',nameTypes='Base.Axe'})
+check(sharedAlias.rows[1].id==remoteId and queryArgs[4]=='Machado' and queryArgs[5]=='Base.Axe',
+    'shared catalog receives display-name alias types alongside the literal query')
 local foreignLegacy=command(buyer,'MarketBuy',{token='shared-purchase',listingId=remoteId,count=1})
 check(foreignLegacy.error=='UNAVAILABLE' and remote.units[1].state=='available','foreign legacy bytes cannot be decoded as local cargo')
 ApocBrApiBridge.isPortableItem=function() return true end

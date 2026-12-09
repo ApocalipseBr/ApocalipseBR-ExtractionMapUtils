@@ -52,13 +52,14 @@ function C.tune(s)
     s.dialogue:enqueue('player','UI_ApocWallet_MarketTuneTxFmt',{P.sector(sq:getX(),sq:getY(),sq:getZ())})
     C.request(s,'MarketTune',{radio=locator(s.radio)})
 end
-function C.page(s,mode,page,query)
+function C.page(s,mode,page,query,nameTypes)
     if s.state~='connected' or s.pending or s.transaction then return end
     local t=getTimestampMs()
     if t<(s.nextNavigation or 0) then return end
     s.nextNavigation=t+350
     local chatter=s.dialogue:page(mode,page)
-    if C.request(s,'MarketPage',{mode=mode,page=page,query=query or s.query,silent=not chatter}) then s.pending.pageChatter=chatter end
+    if query==nil then query,nameTypes=s.query,s.queryTypes end
+    if C.request(s,'MarketPage',{mode=mode,page=page,query=query,nameTypes=nameTypes,silent=not chatter}) then s.pending.pageChatter=chatter end
 end
 function C.post(s,row,count,price)
     if s.state~='connected' or s.pending or s.transaction then return end
@@ -113,6 +114,7 @@ local function apply(s,args)
     elseif args.kind=='page' then
         s.mode,s.page,s.pages,s.rows=args.mode,args.page,args.pages,args.rows
         s.query=args.query or ''
+        s.queryTypes=request.args.nameTypes
         s.state='connected'
         if args.transaction then s.transaction=args.transaction; s.nextPoll=getTimestampMs()+2500 end
         if command=='MarketTune' then operatorLine(s,args,'UI_ApocWallet_MarketTuneRx',{s.dialogue.operatorName or 'Rede do Mercado',P.pageReference(args.mode,args.page)}) end
@@ -159,7 +161,7 @@ function C.update()
             elseif not s.pending and s.transaction and t>=s.nextPoll then
                 s.nextPoll=t+2500; C.request(s,'MarketStatus',{transaction=s.transaction})
             elseif not s.pending and s.needsRefresh and t>=(s.refreshAt or 0) then
-                if C.request(s,'MarketPage',{mode=s.mode,page=s.page,query=s.query,silent=true}) then
+                if C.request(s,'MarketPage',{mode=s.mode,page=s.page,query=s.query,nameTypes=s.queryTypes,silent=true}) then
                     s.pending.automaticRefresh=true; s.needsRefresh=nil; s.refreshAt=nil
                 end
             end

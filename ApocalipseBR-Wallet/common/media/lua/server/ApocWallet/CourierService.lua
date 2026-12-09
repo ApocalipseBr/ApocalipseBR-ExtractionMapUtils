@@ -92,14 +92,17 @@ function Service.notify(user, job)
         end
     end
 end
-local function validItems(items)
+local function hasBlob(blob)
+    return type(blob)=='string' and #blob>0 and #blob<=1398156
+end
+local function validItems(items,exact)
     if type(items)~='table' or #items<1 or #items>100 then return false end
     local count=0
     for _,sp in ipairs(items) do
         if type(sp)~='table' or type(sp.type)~='string' or not sp.type:match('^[%w_]+%.[%w_%-]+$')
             or type(sp.count)~='number' or sp.count%1~=0 or sp.count<1 or sp.count>100 then return false end
         if not ScriptManager.instance:getItem(sp.type) then return false end
-        if sp.blob~=nil and (type(sp.blob)~='string' or #sp.blob>1398156 or sp.count~=1) then return false end
+        if (exact or sp.blob~=nil) and (not hasBlob(sp.blob) or sp.count~=1) then return false end
         count=count+sp.count
     end
     return count<=100
@@ -107,9 +110,9 @@ end
 Service.validItems=validItems
 
 -- Called only by trusted server fulfillment, after the debit has succeeded.
-function Service.delivery(user, receipt, destination, items)
+function Service.delivery(user, receipt, destination, items, exact)
     if not Service.persistenceReady() then return nil,'PERSISTENCE_API_UNAVAILABLE' end
-    if not idOK(receipt) or type(user)~='string' or not destination or not validItems(items) then return nil,'INVALID_DELIVERY' end
+    if not idOK(receipt) or type(user)~='string' or not destination or not validItems(items,exact) then return nil,'INVALID_DELIVERY' end
     for _,axis in ipairs({'x','y','z'}) do
         local v=destination[axis]
         if type(v)~='number' or v~=v or v%1~=0 or math.abs(v)>1000000 then return nil,'INVALID_DESTINATION' end
@@ -124,7 +127,7 @@ function Service.delivery(user, receipt, destination, items)
         if j.kind=='delivery' and j.owner==user and j.state=='waiting' and now()<j.due-APPROACH
             and j.x==destination.x and j.y==destination.y and j.z==destination.z
             and (j.units or 100)+units<=100 then
-            for _,sp in ipairs(items) do j.items[#j.items+1]={type=sp.type,count=sp.count,blob=sp.blob} end
+            for _,sp in ipairs(items) do j.items[#j.items+1]={type=sp.type,count=sp.count,blob=sp.blob,exact=sp.blob and true or nil} end
             j.units=j.units+units
             d.receipts[receipt]=j.id; persist('jobs',j.id,'receipts',receipt); Service.notify(user,j)
             return j.id
@@ -134,7 +137,7 @@ function Service.delivery(user, receipt, destination, items)
     d.seq=d.seq+1
     local job={id=tostring(d.seq),kind='delivery',owner=user,x=destination.x,y=destination.y,z=destination.z,
         due=now()+ZombRand(30000,90001),state='waiting',items={},units=units,placed=0}
-    for i,sp in ipairs(items) do job.items[i]={type=sp.type,count=sp.count,blob=sp.blob} end
+    for i,sp in ipairs(items) do job.items[i]={type=sp.type,count=sp.count,blob=sp.blob,exact=sp.blob and true or nil} end
     d.jobs[job.id]=job; d.receipts[receipt]=job.id
     persist('jobs',job.id,'receipts',receipt,'$','seq'); Service.notify(user,job)
     return job.id
@@ -193,7 +196,7 @@ function Service.pickup(player, requestId, items)
             or player:isEquipped(item) then return nil,'ITEM_UNAVAILABLE' end
         seen[item:getID()]=true
         local ok,blob=pcall(ApocBrApiBridge.encodeItem,item)
-        if not ok or not blob then return nil,'ITEM_ENCODE_FAILED' end
+        if not ok or not hasBlob(blob) then return nil,'ITEM_ENCODE_FAILED' end
         bytes=bytes+#blob
         if bytes>4194304 then return nil,'PICKUP_TOO_LARGE' end
         encoded[i]={blob=blob,itemId=item:getID(),type=item:getFullType(),removed=false}
@@ -242,14 +245,16 @@ local function alreadyPlaced(square,job,index)
     return false
 end
 local function decodeCargo(spec)
+    if not hasBlob(spec.blob) then return nil end
     local item=ApocBrApiBridge and ApocBrApiBridge.decodeItem and ApocBrApiBridge.decodeItem(spec.blob)
     if item and item:getFullType()==spec.type then return item end
 end
 function Service.canDecodeCargo(items,foreign)
+    if not validItems(items,true) then return false end
     for _,spec in ipairs(items) do
         if foreign and (not ApocBrApiBridge or not ApocBrApiBridge.isPortableItem
             or not ApocBrApiBridge.isPortableItem(spec.blob)) then return false end
-        if spec.blob and not decodeCargo(spec) then return false end
+        if not decodeCargo(spec) then return false end
     end
     return true
 end
@@ -271,7 +276,7 @@ local function deliver(job,square)
             if index>job.placed then
                 if not alreadyPlaced(square,job,index) then
                     local item
-                    if spec.blob then
+                    if spec.exact or spec.blob then
                         item=decodeCargo(spec)
                     else item=instanceItem(spec.type) end
                     if not item then return finish(false) end

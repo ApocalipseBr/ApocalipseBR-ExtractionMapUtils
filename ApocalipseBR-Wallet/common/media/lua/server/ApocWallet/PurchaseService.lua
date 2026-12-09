@@ -1,6 +1,7 @@
 if isClient() then return end
 local Courier=require 'ApocWallet/CourierService'
 local Store=require 'ApocWallet/EntityStore'
+local P=require 'ApocWallet/MarketProtocol'
 if ApocWallet.PurchaseService then return ApocWallet.PurchaseService end
 local Service={callbacks={},nextUpdate=0}
 ApocWallet.PurchaseService=Service
@@ -18,7 +19,7 @@ end
 function Service.enqueue(context, user, destination, requestKey, quote, callback)
     if not Courier.persistenceReady() then return nil,'PERSISTENCE_API_UNAVAILABLE' end
     if not destination or not keyOK(requestKey) or type(quote)~='table'
-        or not Courier.validItems(quote.items) or type(quote.amount)~='number'
+        or not Courier.validItems(quote.items,quote.reason==P.PURCHASE_REASON) or type(quote.amount)~='number'
         or quote.amount%1~=0 or quote.amount<1 or quote.amount>1000000000
         or type(quote.reason)~='string' or #quote.reason<1 or #quote.reason>128
         or not quote.reason:match('^[%w _.:%-]+$') then return nil,'INVALID_PURCHASE' end
@@ -97,11 +98,19 @@ function Service.update()
     local d=Courier.data()
     for id in pairs(d.pendingPurchases) do
         local order=d.purchases[id]
+        local exact=order.reason==P.PURCHASE_REASON
         if order.state=='paid' then
-            local job,error=Courier.delivery(order.owner,order.id,order.destination,order.items)
+            local job,error=Courier.delivery(order.owner,order.id,order.destination,order.items,exact)
             if job then order.jobId=job; order.state='fulfilled'; order.error=nil; d.pendingPurchases[id]=nil; Courier.persist('purchases',order.id); notify(order)
             else order.error=error end
-        elseif order.state=='pending' and t>=(order.nextAttempt or 0) then submit(order,t); break end
+        elseif order.state=='pending' and t>=(order.nextAttempt or 0) then
+            if exact and not Courier.validItems(order.items,true) then
+                order.error='INVALID_DELIVERY'; order.nextAttempt=t+10000
+            else
+                submit(order,t)
+                break
+            end
+        end
     end
 end
 return Service

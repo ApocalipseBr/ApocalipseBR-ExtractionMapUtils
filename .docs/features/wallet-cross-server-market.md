@@ -40,6 +40,16 @@ Expired stock is projected using PostgreSQL time as soon as its deadline
 passes. The authoritative state changes on a buy or manage attempt. Native
 world inventory saves still follow the courier's existing recovery rules.
 
+## Localized catalog search
+
+The Wallet sends a literal query and a bounded set of exact item types that
+match the client's installed display names. The Java bridge applies both
+filters to the existing V60 catalog projection before pagination. Expired
+results remain scoped to the requesting Steam account. The bridge advertises
+the new search capability during Wallet startup. Without it, shared searches
+continue to use the original stored-name filter. This update needs the new
+Wallet and Java bridge, and uses the existing V60 tables and grants.
+
 ## Cargo compatibility
 
 New cargo records embed the source dictionary namespace, exact view and

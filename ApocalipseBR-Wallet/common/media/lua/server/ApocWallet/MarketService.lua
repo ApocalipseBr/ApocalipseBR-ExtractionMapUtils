@@ -175,7 +175,7 @@ local function recover(action,listing)
     local d=data()
     if not listing then listing=loadListing(action.listingId) end
     if not listing then return nil,'WAIT' end
-    local job,error=Courier.delivery(action.owner,action.id,action.destination,action.items)
+    local job,error=Courier.delivery(action.owner,action.id,action.destination,action.items,true)
     if not job then return nil,error=='COURIER_QUEUE_FULL' and 'WAIT' or 'UNAVAILABLE' end
     for _,i in ipairs(action.indices) do listing.units[i].state='returned' end
     d.expiredListings[listing.id]=nil
@@ -252,12 +252,12 @@ local function pendingTransaction(characterId)
         if d.transactions[id].buyer.characterId==characterId then return id end
     end
 end
-local function page(player,session,mode,n,query)
+local function page(player,session,mode,n,query,nameTypes,matchTypes)
     query=query or ''
     local all={}
     if mode=='inventory' then all=inventory(player,session)
     elseif shared() then
-        local catalog=Store.marketCatalog(mode,session.steamId,n,query)
+        local catalog=Store.marketCatalog(mode,session.steamId,n,query,nameTypes)
         if not catalog then return {ok=false,error='WAIT'} end
         for _,row in ipairs(catalog.listings) do row.code=P.code(row.type) end
         return {ok=true,kind='page',mode=mode,query=query,page=catalog.page,pages=catalog.pages,rows=catalog.listings,
@@ -275,8 +275,9 @@ local function page(player,session,mode,n,query)
         table.sort(all,function(a,b) return tonumber(a.id)<tonumber(b.id) end)
     end
     local filtered={}
+    local needle=query:lower()
     for _,row in ipairs(all) do
-        if row.name:lower():find(query:lower(),1,true) then filtered[#filtered+1]=row end
+        if (matchTypes and matchTypes[row.type]) or row.name:lower():find(needle,1,true) then filtered[#filtered+1]=row end
     end
     all=filtered
     local pages=math.max(1,math.ceil(#all/P.PAGE_SIZE))
@@ -287,7 +288,7 @@ local function page(player,session,mode,n,query)
         transaction=pendingTransaction(session.characterId)}
 end
 local function post(player,session,args,c)
-    if type(args.itemIds)~='table' or #args.itemIds<1 or #args.itemIds>100 or not P.integer(args.price,1,10000000) then return nil,'INVALID' end
+    if type(args.itemIds)~='table' or #args.itemIds<1 or #args.itemIds>P.MAX_POST or not P.integer(args.price,1,P.MAX_PRICE) then return nil,'INVALID' end
     local request=c.characterId..':'..args.token
     local d=data()
     local existing
@@ -411,7 +412,11 @@ function M.handle(player,command,args)
         if args.query~=nil and (type(args.query)~='string' or #args.query>100 or args.query:find('[%c]')) then return end
         session.operator=Operators.contact(c,player)
         session.silent=args.silent==true
-        local result=page(player,session,args.mode,args.page,args.query)
+        local matchTypes=P.searchTypeSet(args.nameTypes)
+        if not matchTypes or (args.nameTypes and args.nameTypes~='' and (not args.query or args.query=='')) then
+            reply(player,args.token,{ok=false,error='INVALID'}); return
+        end
+        local result=page(player,session,args.mode,args.page,args.query,args.nameTypes,matchTypes)
         if result.ok then session.mode,session.page=result.mode,result.page end
         reply(player,args.token,result)
     elseif command=='MarketRecover' or command=='MarketRepost' then
@@ -447,7 +452,7 @@ local function settlement(tx)
     local order=Courier.data().purchases[tx.id]
     if not order then
         local id,error=Purchase.enqueue(tx.buyer,tx.owner,tx.destination,tx.requestKey,
-            {amount=tx.amount,reason='market.purchase',items=tx.items})
+            {amount=tx.amount,reason=P.PURCHASE_REASON,items=tx.items})
         if not id then tx.error=error end
         return
     end

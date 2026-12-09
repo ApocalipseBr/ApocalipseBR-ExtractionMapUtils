@@ -17,6 +17,14 @@ local function live(player)
         and getPlayerByOnlineID(player:getOnlineID()) == player
 end
 
+local function validCreditIdentity(context)
+    return type(context) == "table" and type(context.characterId) == "string"
+        and context.characterId:match("^%x%x%x%x%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x$")
+        and type(context.steamId) == "string" and context.steamId:match("^%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d$")
+        and type(context.sourceServerId) == "number" and context.sourceServerId >= 1
+        and context.sourceServerId <= 9007199254740991 and context.sourceServerId % 1 == 0
+end
+
 local function identity(player)
     if not ApocBRModEntities or not ApocBRModEntities.character then return nil, "IDENTITY_API_UNAVAILABLE" end
     local ok, context = pcall(ApocBRModEntities.character, player)
@@ -29,12 +37,8 @@ local function identity(player)
         or not context.steamId:match("^%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d$")) then
         return nil,"INVALID_STEAM_ID"
     end
-    if context.status ~= "OK" or type(context.characterId) ~= "string"
-        or not context.characterId:match("^%x%x%x%x%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x$")
-        or type(context.session) ~= "string" or #context.session > 80
-        or type(context.steamId) ~= "string" or not context.steamId:match("^%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d$")
-        or type(context.sourceServerId) ~= "number" or context.sourceServerId < 1
-        or context.sourceServerId > 9007199254740991 or context.sourceServerId % 1 ~= 0 then
+    if context.status ~= "OK" or not validCreditIdentity(context)
+        or type(context.session) ~= "string" or #context.session > 80 then
         return nil, "IDENTITY_UNAVAILABLE"
     end
     return context
@@ -112,6 +116,54 @@ end
 
 function Service.requestBalance(player, callback) return requestBalance(player, callback, false) end
 function Service.refreshBalance(player, callback) return requestBalance(player, callback, true) end
+
+-- Save this server-derived target with the reward so a retry keeps the same ledger scope.
+function Service.getCreditTarget(player)
+    if not live(player) then return nil, "PLAYER_UNAVAILABLE" end
+    local context, reason = identity(player)
+    if not context then return nil, reason end
+    return { characterId = context.characterId, steamId = context.steamId, sourceServerId = context.sourceServerId }
+end
+
+-- Return a request ID on admission, or nil and a reason. Only admitted requests
+-- invoke the callback. Reuse the target, amount, reason and key for every retry.
+function Service.credit(target, amount, reason, key, callback)
+    if not validCreditIdentity(target) then return nil, "INVALID_TARGET" end
+    if type(amount) ~= "number" or amount < 1 or amount > 1000000000 or amount % 1 ~= 0
+        or type(reason) ~= "string" or #reason > 128 or not reason:match("^[A-Za-z0-9 _.:%-%%]+$")
+        or type(key) ~= "string" or #key > 160 or not key:match("^[A-Za-z0-9_.:%-%%]+$")
+        or type(callback) ~= "function" then
+        return nil, "INVALID_CREDIT"
+    end
+    local bridge = ApocBrApiBridge
+    if not bridge or not bridge.request or not bridge.isEnabled or not bridge.isEnabled() then
+        return nil, "API_UNAVAILABLE"
+    end
+    if not bridge.CHARACTER_CREDIT then return nil, "API_BRIDGE_OUTDATED" end
+
+    local parameters = string.format(
+        '{"runtimeUuid":"%s","steamId":"%s","sourceServerId":%.0f,"amount":%.0f,"reason":"%s","idempotencyKey":"%s"}',
+        target.characterId, target.steamId, target.sourceServerId, amount, reason, key)
+    local requestId
+    local ok, id = pcall(bridge.request, bridge.CHARACTER_CREDIT, parameters, function(response)
+        if not requestId then return end
+        local expectedId = requestId
+        requestId = nil
+        if type(response) ~= "table" or response.requestId ~= expectedId then
+            callback({ ok = false, error = "INVALID_RESPONSE" })
+        elseif response.ok == true and response.idempotencyKey == key
+            and type(response.transactionId) == "string" and response.transactionId ~= ""
+            and type(response.balance) == "number" and math.abs(response.balance) <= 9007199254740991 then
+            callback({ ok = true, balance = response.balance, transactionId = response.transactionId, idempotencyKey = key })
+        else
+            callback({ ok = false, error = response.error or "INVALID_RESPONSE" })
+        end
+    end)
+    if not ok then return nil, "API_ERROR" end
+    if not id then return nil, (bridge.getLastRejection and bridge.getLastRejection()) or "API_UNAVAILABLE" end
+    requestId = id
+    return id
+end
 
 function Service.login(player, token, refresh)
     if not live(player) then return nil,"PLAYER_NOT_READY" end

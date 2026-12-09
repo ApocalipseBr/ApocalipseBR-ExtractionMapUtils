@@ -173,6 +173,39 @@ RadioTraders function or vendor file is patched. The implemented window refreshe
 once on open, sets its label from the callback and unsubscribes on close. It does
 not fetch from `render`/`update`.
 
+## Server credit API
+
+Implemented in Wallet's server-only `ApocWallet/ServerService.lua`. TheMission
+uses it for personal, global, and faction reward claims in multiplayer.
+
+- `getCreditTarget(player)` returns the character UUID, exact Steam ID string,
+  and source server ID from the Java identity API. It returns `nil, reason` when
+  the live player or identity is unavailable.
+- `credit(target, amount, reason, key, callback)` submits through the
+  `CHARACTER_CREDIT` bridge. It returns an admitted request ID or `nil, reason`.
+  An admitted request invokes the callback with `ok` and either a transaction
+  receipt with the backend balance or an error. The caller should reuse the same
+  target, amount, reason, and key when retrying. The balance APIs continue to
+  use their existing refresh behavior.
+- TheMission stores the payment details with the claim and sends `mission.reward`
+  as the ledger reason. It confirms the claim after a successful receipt. Keys
+  include the source server because the backend deduplicates per account.
+  Claim recovery uses the normal world save. A hard crash before the next save
+  can roll back local claim details. TheMission's legacy coin balance still
+  serves its shop, market, and transfers.
+
+TheMission's integrated Build 42 release requires `ApocalipseBR-Wallet` and
+Build 42.22.2 or newer. Multiplayer requires the patched server bridge with
+`CHARACTER_CREDIT` and the authenticated game API. The backend's
+`GameCreditService` already accepts the new ledger reason.
+
+Verification used `npm exec --yes --package=fengari-node-cli -- fengari tests/wallet.lua`
+(113 assertions) and `npm exec --yes --package=fengari-node-cli -- fengari tests/wallet-market.lua`
+(117 checks). A local mocked integration harness exercised all three TheMission
+claim paths, duplicate submissions, retry after timeout, repeat completions, and
+receipt recovery after disconnect. Dedicated-server play and live credits remain
+to be verified.
+
 ## Limits and failure behavior
 
 - Server cache: at most 256 player entries. Only pending operations are checked

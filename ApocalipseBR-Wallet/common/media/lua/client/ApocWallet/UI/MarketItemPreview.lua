@@ -1,5 +1,6 @@
 require 'ISUI/ISPanel'
 
+local Names=require 'ApocWallet/UI/MarketItemNames'
 local Preview={}
 
 local itemCache={}
@@ -24,12 +25,7 @@ local function itemDetails(fullType)
     local icon=not texture and item and item:getIcon()
     if icon and icon~='' then texture=getTexture('Item_'..icon) end
 
-    local shortType=fullType:match('([^.]+)$') or fullType
-    local readable=shortType:gsub('(%u)(%u%l)','%1 %2'):gsub('([%l%d])(%u)','%1 %2'):gsub('_+',' ')
-    local displayName=item and item:getDisplayName()
-    if not displayName or displayName=='' or displayName==fullType or displayName==shortType then
-        displayName=readable
-    end
+    local displayName,shortType,readable=Names.forScript(item,fullType)
 
     details={script=item,icon=texture or fallbackIcon(),name=displayName,shortType=shortType,readable=readable}
     itemCache[fullType]=details

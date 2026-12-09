@@ -139,8 +139,13 @@ local function marketRead(document)
     task.readResult=nil; task.reading=false
     return result
 end
-function S.marketCatalog(mode,steamId,page,query)
-    local result=marketRead('ApocWallet.MarketCatalog.v1.'..mode..':'..steamId..':'..string.format('%.0f',page)..':'..query)
+function S.marketCatalog(mode,steamId,page,query,nameTypes)
+    local scope=mode..':'..steamId..':'..string.format('%.0f',page)..':'
+    local document='ApocWallet.MarketCatalog.v1.'..scope..query
+    if S.localizedMarketSearch and nameTypes and nameTypes~='' then
+        document='ApocWallet.MarketCatalog.v2.'..scope..nameTypes..':'..query
+    end
+    local result=marketRead(document)
     if result.status=='OK' then return result end
 end
 function S.marketListing(key)
@@ -180,6 +185,7 @@ local function bootstrap()
         S.repository=S.repository or Entities.document('ApocWallet.Couriers.v2')
         S.repository:load(function(result)
             local handled,reason=pcall(function()
+            S.localizedMarketSearch=result.localizedMarketSearch==true
             if result.status=='OK' then
                 S.shared=result.sharedMarket==true
                 local decoded,error=pcall(function()

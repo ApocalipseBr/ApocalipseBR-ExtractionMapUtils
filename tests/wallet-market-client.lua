@@ -14,6 +14,10 @@ local uiLabels={
     UI_ApocWallet_MarketViewListings='Ver mercado',UI_ApocWallet_MarketSellItem='Vender um item',
     UI_ApocWallet_MarketExpired='Meus itens expirados',UI_ApocWallet_MarketExpiredShort='Expirados',
     UI_ApocWallet_MarketOperatorPrompt='Canal aberto, o que deseja?',
+    UI_ApocWallet_MarketBuy='Comprar',UI_ApocWallet_MarketSellConfirm='OK',UI_ApocWallet_MarketYou='VOCÊ',
+    UI_ApocWallet_MarketSellQuantity='Qtd. (máx. %1):',UI_ApocWallet_MarketSellQuantityShort='Qtd. (%1):',
+    UI_ApocWallet_MarketSellUnitPrice='Preço/un.:',
+    UI_ApocWallet_MarketRepostShort='Republicar',UI_ApocWallet_MarketRecoverShort='Recuperar',
 }
 function getText(key,...)
     local out=uiLabels[key] or key
@@ -99,6 +103,7 @@ check(#s.dialogue.queue==etaCount+1,'ETA refresh does not repeatedly speak')
 -- Attach the real market panel to mocked native widgets.
 package.loaded['ISUI/ISScrollingListBox']=true; package.loaded['ISUI/ISContextMenu']=true; package.loaded['ISUI/ISButton']=true; package.loaded['ISUI/ISTextBox']=true
 package.loaded['ISUI/ISPanel']=true
+package.loaded['ISUI/ISTextEntryBox']=true
 local function widget()
     local w={}
     for _,field in ipairs({'X','Y','Width','Height','Title','Tooltip','Enable','Visible'}) do w['set'..field]=function(self,v) self[field]=v end end
@@ -120,11 +125,16 @@ end
 itemScript('LabItems.CmpSyringeWithCure','Cura Experimental')
 itemScript('LTW.LegendaryTacticalSword','Espada Tática Lendária')
 itemScript('ISA.WiredCarBattery','ISA.WiredCarBattery')
+itemScript('Mod.TacSuit','Traje tático')
 function getScriptManager()
     return {FindItem=function(_,fullType,defaultsToBase)
         assert(defaultsToBase==false)
         scriptLookups=scriptLookups+1
         return scriptItems[fullType]
+    end,getAllItems=function()
+        local items={}
+        for _,item in pairs(scriptItems) do items[#items+1]=item end
+        return {size=function() return #items end,get=function(_,index) return items[index+1] end}
     end}
 end
 local previewItem={}
@@ -147,6 +157,8 @@ ObjectTooltip={new=function()
 end}
 ISPanel={new=function()
     local pane=widget()
+    function pane:addChild() end
+    function pane:drawText() end
     function pane:getWidth() return self.Width end
     function pane:getHeight() return self.Height end
     function pane:getAbsoluteX() return self.X+10 end
@@ -154,6 +166,19 @@ ISPanel={new=function()
     function pane:setStencilRect(x,y,w,h) self.clip={x,y,w,h} end
     function pane:clearStencilRect() self.clipCleared=true end
     return pane
+end}
+ISTextEntryBox={new=function(_,text)
+    local box=widget()
+    box.text=text
+    function box:setFont(font) self.font=font end
+    function box:setOnlyNumbers(value) self.onlyNumbers=value end
+    function box:setMaxTextLength(value) self.maxLength=value end
+    function box:setText(value) self.text=value; self:onTextChange() end
+    function box:getText() return self.text end
+    function box:focus() self.focused=true end
+    function box:unfocus() self.focused=false end
+    function box:selectAll() self.selectedAll=true end
+    return box
 end}
 local shift=false
 function isShiftKeyDown() return shift end
@@ -191,7 +216,14 @@ win.refreshButton=widget(); win.skinButton=widget(); win.walletCloseButton=widge
 win.list={items={},width=450}
 function win.list:clear() self.items={} end
 function win.list:setScrollHeight() end
-function win.list:setOnMouseDownFunction(target,callback) self.click=function(row) callback(target,row) end end
+function win.list:setOnMouseDownFunction(target,callback)
+    self.click=function(row)
+        for index,entry in ipairs(self.items) do
+            if entry.item==row then self.selected=index; break end
+        end
+        callback(target,row)
+    end
+end
 function win.list:drawRect() end
 function win.list:drawTextureScaledAspect(texture,x,y,w,h) self.iconDraw={texture,x,y,w,h} end
 function win.list:drawText(text,x) self.textDraw={text,x} end
@@ -212,10 +244,6 @@ Panel.attach(win)
 check(win.marketPrev and win.marketNext and win.marketClearSearch,'six physical keys have market controls')
 s.pending=nil; s.needsRefresh=nil; s.rows={row}; s.mode='market'; row.name='Axe'; row.price=30
 Panel.populate(win)
-Panel.action(win)
-modal.callback(win,{internal='OK',parent=modal})
-check(s.pending and s.pending.command=='MarketBuy','main key quantity dialog submits purchase')
-s.pending=nil
 local beforeMeasure=measures
 Panel.render(win); Panel.render(win)
 check(measures==beforeMeasure,'market render performs no text measurement or network work')
@@ -242,6 +270,15 @@ local beforeClickPackets=#packets
 win.list.click(row)
 check(win.marketInspected==row and win.marketPreview.Visible and instances==1 and measured==1
     and win.marketPreview.tooltip.character==win.player,'click measures the native base-item tooltip and binds the player')
+local buyForm=win.marketTradeForm
+check(buyForm.Visible and not buyForm.cancel.Visible and buyForm.ok.title=='Comprar'
+    and not win.marketChat.Visible and buyForm.entry:getText()=='1',
+    'clicking a listing opens quantity and Comprar in the transcript strip without an X button')
+buyForm.entry:setText('3')
+buyForm.ok.onclick(win)
+check(buyForm.invalid and #packets==beforeClickPackets and not s.pending,
+    'a quantity above available stock cannot submit a buy')
+buyForm.entry:setText('1')
 local previewClose=win.marketPreviewClose
 check(not win.marketViews[1].Visible and not win.marketViews[2].Visible and not win.marketViews[3].Visible,
     'operator navigation is hidden behind the item preview')
@@ -264,8 +301,8 @@ win:layout()
 check(pane.Visible and previewClose.Visible and win.marketInspected==row and instances==1,'radio reflow keeps the inspected item')
 local selectedPage,selectedRow,history,savedPending=s.page,win.list.selected,s.dialogue.history,s.pending
 previewClose.onclick(win)
-check(not pane.Visible and not previewClose.Visible and not win.marketInspected and not pane.item,
-    'Fechar dismisses the preview and its button')
+check(not pane.Visible and not previewClose.Visible and not win.marketInspected and not pane.item
+    and not buyForm.Visible and win.marketChat.Visible,'Fechar dismisses the preview and inline buy form')
 local operatorDrawn=false
 local drawText=win.drawText
 function win:drawText(text,...) if text==self.marketOperatorDisplay then operatorDrawn=true end end
@@ -353,16 +390,17 @@ for index,mode in ipairs({'market','inventory','expired'}) do
 end
 win.skinButton.onclick(win)
 check(win.marketModal==modal,'Buscar por nome opens the filter directly')
-modal.value='aXe'
+modal.value='Traje'
 time=time+500
 modal.callback(win,{internal='OK',parent=modal})
-check(s.pending.args.query=='aXe' and s.pending.args.page==1 and s.pending.args.mode=='expired',
-    'name search requests the first filtered page of the current view')
-Client.receive({onlineId=7,token=s.pending.token,ok=true,kind='page',mode='expired',query='aXe',page=1,pages=2,rows={row}})
+check(s.pending.args.query=='Traje' and s.pending.args.page==1 and s.pending.args.mode=='expired'
+    and s.pending.args.nameTypes=='Mod.TacSuit',
+    'search resolves a localized item type even when it is absent from the current page')
+Client.receive({onlineId=7,token=s.pending.token,ok=true,kind='page',mode='expired',query='Traje',page=1,pages=2,rows={row}})
 time=time+500
 check(win.marketClearSearch.Enable,'a nonempty query enables Limpar busca')
 win.marketClearSearch.onclick(win)
-check(s.pending.args.query=='' and s.pending.args.page==1 and s.pending.args.mode=='expired',
+check(s.pending.args.query=='' and not s.pending.args.nameTypes and s.pending.args.page==1 and s.pending.args.mode=='expired',
     'Limpar busca returns to the unfiltered first page of the current view')
 Client.receive({onlineId=7,token=s.pending.token,ok=true,kind='page',mode='expired',query='',page=1,pages=2,rows={row}})
 check(not win.marketClearSearch.Enable,'clear search disables after an unfiltered page arrives')
@@ -372,15 +410,33 @@ modal.value='aXe'
 modal.callback(win,{internal='OK',parent=modal})
 Client.receive({onlineId=7,token=s.pending.token,ok=true,kind='page',mode='expired',query='aXe',page=1,pages=2,rows={row}})
 time=time+500; Client.page(s,'expired',2)
-check(s.pending.args.query=='aXe','filter preserved across page navigation')
+check(s.pending.args.query=='aXe' and s.pending.args.nameTypes=='Base.Axe','filter and resolved type set preserved across page navigation')
 s.pending=nil; s.mode='expired'; s.rows={row}; Panel.populate(win)
 mouseX,mouseY=1870,1030
 Panel.action(win)
 check(#menuOptions==2,'expired item offers recovery and repost')
 check(menuPosition.playerIndex==win.playerIndex and menuPosition.x==mouseX and menuPosition.y==mouseY,
     'expired actions use current cursor position after mouse moves')
-menuOptions[2].fn()
-check(s.pending.command=='MarketRepost' and s.pending.args.listingId==row.id,'repost uses authoritative listing id')
+local expiredForm=win.marketTradeForm
+local beforeExpiredClick=#packets
+win.list.click(row)
+check(win.marketInspected==row and win.marketPreview.Visible and expiredForm.Visible and not win.marketChat.Visible
+    and expiredForm.repost.Visible and expiredForm.recover.Visible
+    and not expiredForm.entry.Visible and not expiredForm.ok.Visible and not expiredForm.cancel.Visible
+    and #packets==beforeExpiredClick,'selecting expired stock opens its preview and two inline actions without sending a request')
+check(expiredForm.repost.title=='Republicar' and expiredForm.recover.title=='Recuperar'
+    and expiredForm.repost.X+expiredForm.repost.Width<expiredForm.recover.X
+    and expiredForm.recover.X+expiredForm.recover.Width<=expiredForm.Width,
+    'the localized expired actions fit side by side in the transcript strip')
+win.marketPreviewClose.onclick(win)
+check(not expiredForm.Visible and win.marketChat.Visible and not win.marketInspected
+    and #packets==beforeExpiredClick,'closing the expired preview restores the transcript without changing stock')
+win.list.click(row)
+expiredForm.repost.onclick(win)
+check(s.pending.command=='MarketRepost' and s.pending.args.listingId==row.id
+    and not expiredForm.Visible and win.marketChat.Visible,'inline repost uses the selected authoritative listing id')
+expiredForm.repost.onclick(win)
+check(#packets==beforeExpiredClick+1,'repeated clicks cannot submit a second repost')
 local retryToken=s.pending.token
 time=time+10001; Client.update()
 check(s.pending.token==retryToken,'management retry keeps original token')
@@ -393,7 +449,7 @@ time=time+349; Client.update()
 check(#packets==refreshPackets,'refresh stays deferred until navigation cooldown expires')
 time=time+1; Client.update()
 check(s.pending and s.pending.command=='MarketPage' and s.pending.args.mode=='expired'
-    and s.pending.args.query=='aXe' and s.pending.args.page==1 and s.pending.args.silent,
+    and s.pending.args.query=='aXe' and s.pending.args.nameTypes=='Base.Axe' and s.pending.args.page==1 and s.pending.args.silent,
     'automatic repost refresh preserves expired view, page and search silently')
 local refreshToken=s.pending.token
 local refreshArgs=s.pending.args
@@ -409,8 +465,9 @@ check(#packets==refreshPackets+1 and packets[#packets].args==refreshArgs,
     'automatic refresh retry reuses the same request and token')
 Client.receive({onlineId=7,token=refreshToken,ok=true,kind='page',mode='expired',query='aXe',page=1,pages=1,rows={}})
 check(not s.pending and #s.rows==0 and #win.list.items==0,'reposted item disappears from expired UI after refresh')
-s.rows={row}; Panel.populate(win); Panel.action(win); menuOptions[1].fn()
-check(s.pending.command=='MarketRecover','recovery option requests courier return')
+s.rows={row}; Panel.populate(win); win.list.click(row); expiredForm.recover.onclick(win)
+check(s.pending.command=='MarketRecover' and s.pending.args.listingId==row.id
+    and not expiredForm.Visible and win.marketChat.Visible,'inline recovery requests a courier return for the selected listing')
 check(s.dialogue.queue[#s.dialogue.queue].args[2]==row.code and s.dialogue.queue[#s.dialogue.queue].args[3]:find('EXP%-001'),'expired management transmits cargo and coded page')
 Client.receive({onlineId=7,token=s.pending.token,ok=false,error='WAIT'})
 check(not s.pending,'management WAIT does not automatically repeat a user action')
@@ -420,6 +477,93 @@ time=time+350; Client.update()
 check(s.pending and s.pending.command=='MarketPage','recovery still schedules automatic refresh')
 Client.receive({onlineId=7,token=s.pending.token,ok=true,kind='page',mode='expired',query='aXe',page=1,pages=1,rows={}})
 check(not s.pending and #s.rows==0,'recovered item disappears from expired list')
+
+s.mode='market'; s.rows={row}; Panel.populate(win)
+local previousBuys=#packets
+local existingModal=modal
+Panel.action(win)
+check(buyForm.Visible and modal==existingModal and buyForm.mode=='market'
+    and buyForm.entry.Visible and not buyForm.repost.Visible and not buyForm.recover.Visible,
+    'Comprar opens the quantity field and hides the expired-stock actions')
+buyForm.entry:setText(tostring(row.count))
+buyForm.ok.onclick(win)
+check(#packets==previousBuys+1 and s.pending.command=='MarketBuy' and s.pending.args.count==row.count
+    and s.pending.args.listingId==row.id and not buyForm.Visible and win.marketChat.Visible,
+    'confirming the available maximum buys from the selected listing and restores the transcript')
+buyForm.ok.onclick(win)
+check(#packets==previousBuys+1,'repeated confirmation cannot submit a second purchase')
+s.pending=nil
+
+local saleRows={row,{type='Base.Torch',name='Torch',code='CARGA-67890',count=1,ids={9}}}
+s.mode='inventory'; s.rows=saleRows; s.needsRefresh=nil; Panel.populate(win)
+local form=win.marketTradeForm
+local previousModal=modal
+local origScroll=win.marketChat.scroll
+local previousPackets=#packets
+win.list.click(row)
+check(form.Visible and not win.marketChat.Visible and form.row==row and win.marketInspected==row
+    and form.entry.focused and form.entry.font==UIFont.Small and form.entry.onlyNumbers,
+    'selecting a backpack item shows its detail and opens the inline quantity field')
+check(form.X==win.L.log[1]+2 and form.Y==win.L.log[2]+2 and form.entry:getText()=='1'
+    and form.heading:find(row.code,1,true) and modal==previousModal,
+    'the quantity stays in the transcript strip and identifies the selected cargo')
+local fieldX,fieldY,fieldW,fieldH=form.entry.X,form.entry.Y,form.entry.Width,form.entry.Height
+form.entry:setText('3')
+form.ok.onclick(win)
+check(form.invalid and not form.count and #packets==previousPackets and form.Visible,
+    'quantity above available stock gives inline feedback without posting')
+form.entry:setText('2')
+form.entry.onCommandEntered()
+check(not form.invalid and form.count==2 and form.entry:getText()=='' and not win.marketChat.Visible
+    and form.entry.X==fieldX and form.entry.Y==fieldY and form.entry.Width==fieldW and form.entry.Height==fieldH
+    and #packets==previousPackets and modal==previousModal,
+    'confirming quantity swaps the same field to an empty unit price without posting')
+function win:R(rect)
+    return math.floor(rect[1]*0.4),math.floor(rect[2]*0.4),math.floor(rect[3]*0.4),math.floor(rect[4]*0.4)
+end
+win:layout()
+check(form.count==2 and form.Visible and not form.heading and form.entry.Y+form.entry.Height<=form.Height
+    and form.cancel.X+form.cancel.Width<=form.Width,
+    'compact radio reflow fits the inline controls and preserves the current step')
+win.R=originalR
+win:layout()
+form.entry:setText('0')
+form.ok.onclick(win)
+check(form.invalid and form.count==2 and #packets==previousPackets,'invalid price leaves the seller on the price step')
+local historyCount=#s.dialogue.history
+s.dialogue:record('drone','transcript kept while entering a price')
+check(#s.dialogue.history==historyCount+1 and form.Visible and not win.marketChat.Visible,
+    'new dialogue is retained while the inline form covers it')
+form.cancel.onclick(win)
+check(not form.Visible and win.marketChat.Visible and not form.entry.focused and win.marketInspected==row
+    and #packets==previousPackets and win.marketChat.scroll<=origScroll,
+    'X cancels the form and restores the transcript without closing the preview or posting')
+
+Panel.action(win)
+check(form.Visible and form.row==row and form.entry:getText()=='1','Anunciar opens the selected item in the same form')
+form.ok.onclick(win)
+win.list.click(saleRows[2])
+check(form.row==saleRows[2] and not form.count and form.entry:getText()=='1',
+    'switching items discards the previous quantity and starts a new draft')
+win.marketPreviewClose.onclick(win)
+check(not form.Visible and win.marketChat.Visible and not win.marketInspected,'Fechar also cancels the draft')
+win.list.click(row)
+form.entry:setText('2')
+form.ok.onclick(win)
+form.entry:setText('27')
+form.ok.onclick(win)
+check(#packets==previousPackets+1 and s.pending.command=='MarketPost' and s.pending.args.price==27
+    and #s.pending.args.itemIds==2 and s.pending.args.itemIds[1]==1 and s.pending.args.itemIds[2]==2
+    and not form.Visible and win.marketChat.Visible and not form.entry.focused,
+    'confirming price submits a single post with both values and returns to the transcript')
+form.ok.onclick(win)
+check(#packets==previousPackets+1,'a repeated confirmation cannot submit a second post')
+s.pending=nil
+win.list.click(row)
+s.rows={}; Panel.populate(win)
+check(not form.Visible and win.marketChat.Visible and not form.entry.focused,
+    'replacing the market page clears a stale draft')
+
 for i=1,30 do s.dialogue:record(i%2==0 and 'operator' or 'player','long message '..i..string.rep(' cargo',20)) end
 check(#s.dialogue.history>12 and #win.marketChat.items>30,'transcript preserves all session exchanges and wraps long lines')
 check(win.marketChat.scroll==win.marketChat:getHeight()-win.marketChat:getScrollHeight(),

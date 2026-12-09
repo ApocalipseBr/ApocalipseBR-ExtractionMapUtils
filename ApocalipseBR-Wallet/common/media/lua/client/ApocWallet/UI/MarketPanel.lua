@@ -6,6 +6,8 @@ local Client=require 'ApocWallet/MarketClient'
 local Portrait=require 'ApocWallet/OperatorPortrait'
 local P=require 'ApocWallet/MarketProtocol'
 local Preview=require 'ApocWallet/UI/MarketItemPreview'
+local Names=require 'ApocWallet/UI/MarketItemNames'
+local TradeForm=require 'ApocWallet/UI/MarketTradeForm'
 local Panel={}
 local MARKET_VIEWS={
     {'market','UI_ApocWallet_MarketViewListings','UI_ApocWallet_MarketBrowse'},
@@ -81,22 +83,14 @@ function Panel.chat(win)
     local maxScroll=math.max(0,chat:getScrollHeight()-chat:getHeight())
     chat:setYScroll(bottom and -maxScroll or math.max(-maxScroll,scroll))
 end
-local function prompt(win,key,max,callback)
-    if win.marketModal then return end
-    local box
-    box=ISTextBox:new(win:getX(),win:getY(),340,180,getText(key,max),'1',win,function(target,button)
-        target.marketModal=nil
-        if button.internal~='OK' or target.closed then return end
-        local value=tonumber(button.parent.entry:getText())
-        if not P.integer(value,1,max) then
-            target.marketSession.dialogue:enqueue('operator','UI_ApocWallet_MarketInvalidAmount'); return
-        end
-        callback(value)
-    end,win.playerIndex)
-    win.marketModal=box
-    box:initialise(); box:addToUIManager()
-    box.entry:setOnlyNumbers(true)
-    box.maxChars=10
+local function inspect(win,row)
+    if win.marketInspected~=row then
+        TradeForm.close(win)
+        win.marketInspected=row
+        Preview.show(win.marketPreview,row,win.player)
+    end
+    TradeForm.open(win,row)
+    Panel.layout(win)
 end
 function Panel.action(win)
     local s=win.marketSession
@@ -110,20 +104,28 @@ function Panel.action(win)
         menu:addOption(getText('UI_ApocWallet_MarketRepost'),s,function() Client.manage(s,row,'MarketRepost') end)
         return
     end
-    prompt(win,'UI_ApocWallet_MarketQuantityFmt',row.count,function(count)
-        if s.mode=='inventory' then
-            prompt(win,'UI_ApocWallet_MarketPriceFmt',10000000,function(price) Client.post(s,row,count,price) end)
-        else Client.buy(s,row,count) end
-    end)
+    inspect(win,row)
 end
 function Panel.search(win)
     local s=win.marketSession
     if s.state~='connected' then win:nextSkin(); return end
     if s.pending or s.transaction or win.marketModal then return end
+    TradeForm.close(win)
     local box=ISTextBox:new(win:getX(),win:getY(),340,180,getText('UI_ApocWallet_MarketSearchHint'),s.query,win,function(target,button)
         target.marketModal=nil
         if button.internal~='OK' or target.closed then return end
-        Client.page(s,s.mode,1,button.parent.entry:getText():gsub('[%c]',''):sub(1,100))
+        local query=button.parent.entry:getText():gsub('[%c]','')
+        if #query>100 then
+            local length=100
+            while query:byte(length+1) and query:byte(length+1)>=128 and query:byte(length+1)<192 do length=length-1 end
+            query=query:sub(1,length)
+        end
+        local nameTypes=Names.searchTypes(query)
+        if not nameTypes then
+            s.dialogue:enqueue('operator','UI_ApocWallet_MarketSearchTooBroad')
+            return
+        end
+        Client.page(s,s.mode,1,query,nameTypes)
     end,win.playerIndex)
     win.marketModal=box; box:initialise(); box:addToUIManager(); box.maxChars=100
 end
@@ -131,6 +133,7 @@ local function setMarketViewsVisible(win,visible)
     for _,button in ipairs(win.marketViews) do button:setVisible(visible) end
 end
 local function closePreview(win)
+    TradeForm.close(win)
     win.marketInspected=nil
     Preview.show(win.marketPreview,nil,win.player)
     win.marketPreviewClose:setVisible(false)
@@ -197,6 +200,7 @@ function Panel.layout(win)
     chat:setX(gx+2); chat:setY(gy+2)
     chat:setWidth(math.max(1,gw-4)); chat:setHeight(math.max(1,gh-4))
     chat.itemheight=win.fontHeight+2
+    TradeForm.layout(win)
     Panel.chat(win)
 end
 function Panel.populate(win)
@@ -216,6 +220,7 @@ function Panel.populate(win)
         closePreview(win)
         inspectedIndex=nil
     end
+    if win.marketTradeForm.mode~=s.mode or s.pending or s.transaction then TradeForm.close(win) end
     win.list.selected=inspectedIndex or (#s.rows>0 and 1 or -1)
     Panel.layout(win)
 end
@@ -242,7 +247,7 @@ function Panel.render(win)
     if #s.rows==0 then
         win:drawTextCentre(getText(s.state=='connected' and 'UI_ApocWallet_MarketEmpty' or 'UI_ApocWallet_MarketTuneHint'),lx+lw/2,ly+lh/2,0.6,0.8,0.65,1,UIFont.Small)
     end
-    if #s.dialogue.history==0 and win.courierDisplay then
+    if #s.dialogue.history==0 and win.courierDisplay and not win.marketTradeForm.row then
         local gx,gy=win:R(win.L.log)
         win:drawText(win.courierDisplay,gx+4,gy+2,0.6,0.9,0.65,1,UIFont.Small)
     end
@@ -261,6 +266,7 @@ function Panel.attach(win)
         return y+list.itemheight
     end
     win.marketChat=chat
+    TradeForm.attach(win,fit)
     win.marketPreview=Preview.create(win)
     local function button(fn)
         local b=ISButton:new(0,0,10,10,'',win,fn)
@@ -292,9 +298,7 @@ function Panel.attach(win)
     win.list.itemheight=win.fontHeight*2+6
     win.list:setOnMouseDownFunction(win,function(target,row)
         if target.marketSession.state~='connected' then return end
-        target.marketInspected=row
-        Preview.show(target.marketPreview,row,target.player)
-        Panel.layout(target)
+        inspect(target,row)
     end)
     win.list.doDrawItem=function(list,y,item)
         local row=item.item

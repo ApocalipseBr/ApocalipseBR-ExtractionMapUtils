@@ -45,8 +45,18 @@ The six physical keys use their existing skin positions.
 | 5 | Limpar busca, disabled | Limpar busca, enabled when a filter is active |
 | 6 | Encerrar | Hang up and close |
 
-Comprar asks quantity. Anunciar asks quantity and price **per unit**. The inventory
-view excludes equipped items, the radio in use, and containers that still hold
+Clicking a market listing, or pressing **Comprar** with a listing selected,
+opens its preview and a quantity field in the transcript strip. The quantity
+cannot exceed the listing's available stock. **Comprar** in the strip sends
+the purchase, and **Fechar** dismisses both the preview and the quantity field.
+Clicking a backpack item, or pressing **Anunciar** with an item selected,
+opens the item preview and puts a
+quantity field in the transcript strip. Confirm the quantity with **OK** to
+enter the price **per unit** in the same field. Confirm the price to post.
+**X** cancels the draft and reveals the transcript. **Fechar** also closes
+the item preview. The transcript continues to collect messages during entry.
+
+The inventory view excludes equipped items, the radio in use, and containers that still hold
 other items; contents of carried bags are enumerated to a bounded depth. A page
 contains at most six item groups/listings. Listings show names, deterministic
 cargo codes, available quantity and unit price. Currency comes from the wallet;
@@ -118,8 +128,11 @@ price and preserves the exact native item-save blob for each unit. The durable
 reservation includes buyer identity and the square at the buy request. After
 confirmed debit, the existing courier queues delivery there, independently of
 the player remaining online. Delivery decodes the original items, retaining
-condition, attachments and other native saved state; it does not substitute
-pristine prototypes. A failed debit releases the reservation. Ambiguous debit
+condition, quality, remaining uses, attachments and other native saved state.
+A market purchase or expired-item recovery requires a valid original snapshot
+for every unit. See the
+[exact-item fulfillment hotfix](../hotfixes/wallet-exact-item-fulfillment.md).
+A failed debit releases the reservation. Ambiguous debit
 results keep it reserved until idempotent reconciliation.
 
 **Self-purchases are explicitly enabled for testing.** The ordinary debit,
@@ -162,8 +175,10 @@ Existing listings with a saved deadline keep it. Legacy listings without a
 deadline use their stored publication or creation time.
 Those at least 7 days old expire on access or update.
 
-On the connected operator screen, open **Meus itens expirados** and select a
-listing. The **Gerenciar** key opens the available actions.
+On the connected operator screen, open **Meus itens expirados** and click a
+listing. The preview opens and **Republicar** and **Recuperar** appear in the
+transcript strip. Selecting an action or closing the preview brings back the
+transcript. The **Gerenciar** key also opens the existing action menu.
 
 - **Recuperar itens**: return all remaining unsold units by the existing courier
   to the seller's server-captured current square, retaining native item blobs.
@@ -199,8 +214,12 @@ Name search is server-side literal substring matching, applied **before
 pagination** to market, inventory and expired-item views. It ignores ASCII letter
 case, preserves the query across navigation/refresh, resets to page 1 for a new
 search, and accepts at most 100 bytes without control characters. Clearing search
-restores page one of the current view. Matching uses the item name already shown by the server;
-non-ASCII letters retain Lua's native case semantics. No patterns are evaluated.
+restores page one of the current view. Matching includes stored names and exact item types whose display names match
+the search in the client's installed item definitions. The client uses the same
+name resolver as the list and sends at most 512 types and 24,000 ASCII bytes per
+query. Overly broad searches ask for a more specific term. An updated Java bridge
+is required for localized matches in shared catalog views. See the
+[cross-server market guide](wallet-cross-server-market.md).
 
 Inspection of installed RadioTraders Workshop `3807707103` found
 `42/media/lua/shared/RadioTraders/RT_Advanced.lua:A.findItems` filtering item
@@ -217,8 +236,8 @@ type already sent by the server. Missing client definitions show a question
 mark, and the row remains available for its normal actions. When the server
 name contains a raw item ID, the client substitutes the installed item's
 display name and preserves condition tags. If no display name is available,
-the client splits the ID into readable words. The search still matches server
-catalog names. See the [item name hotfix](../hotfixes/wallet-modded-item-names.md).
+the client splits the ID into readable words. See the
+[item name hotfix](../hotfixes/wallet-modded-item-names.md).
 
 Selecting a row with the mouse opens its details in the radio display.
 **Fechar** in the upper-right corner returns to the operator screen and keeps
@@ -257,6 +276,26 @@ operator choices, direct search and clear, the current view and page after
 clearing, and short labels in a compact handheld layout. The radio UI harness
 passed 67 checks, the market service passed 110, and catalog validation passed.
 The button layout still needs an in-game check.
+
+Inline selling verification (2026-12-09) used `tests/wallet-market-client.lua`
+to exercise the quantity and price steps, invalid values, compact reflow,
+cancellation, transcript restoration, stale drafts and a single post after the
+final confirmation. The server applies the existing quantity and price limits.
+The live layout still needs an in-game check.
+
+Inline buying and localized search verification (2026-12-09) used
+`tests/wallet-market-client.lua` (124 checks), `tests/wallet-market.lua` (117),
+`tests/wallet-entity-store.lua` (54 in the full harness) and
+`tests/wallet-translations.py`. These cover quantity bounds, one purchase
+submission, restoring the transcript, a localized search for an item outside
+the current page, and retaining the filter through navigation and refresh.
+The updated bridge passed its Java parser tests and an isolated PostgreSQL
+query check. Live radio layout and shared-server rollout remain unverified.
+
+Expired-stock buttons verification (2026-12-09) used the market client harness.
+Coverage includes opening both inline actions, closing without a request,
+preventing repeated submissions, and sending repost and recovery with the
+selected listing ID. The in-game radio layout remains unverified.
 
 ## Radio access without power
 

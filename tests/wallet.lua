@@ -411,4 +411,46 @@ login(p,"old-bridge")
 check(#requests==0 and ApocWallet.ServerService.getState(p).error=="API_BRIDGE_OUTDATED",
     "old Java bridge does not silently fall back to binding-dependent GET")
 ApocBrApiBridge.CHARACTER_LOGIN=loginEndpoint
+setup(); p = player(1); online[1] = p
+local service = ApocWallet.ServerService
+p.pending = true
+local target, targetError = service.getCreditTarget(p)
+check(target == nil and targetError == "IDENTITY_PENDING", "credit waits for authoritative identity")
+p.pending = false
+target = assert(service.getCreditTarget(p))
+local key, result, callbackCount = "themission:faction:week:1:faction%20name:100", nil, 0
+local function credited(receipt) result = receipt; callbackCount = callbackCount + 1 end
+local rejected, errorCode = service.credit(target, 25, "mission.reward", key, credited)
+check(rejected == nil and errorCode == "API_BRIDGE_OUTDATED", "missing mutation endpoint is reported before admission")
+ApocBrApiBridge.CHARACTER_CREDIT = "credit-enum-value"
+for _, amount in ipairs({0, -1, 0.5, 1000000001, math.huge, 0/0}) do
+    rejected, errorCode = service.credit(target, amount, "mission.reward", key, credited)
+    check(rejected == nil and errorCode == "INVALID_CREDIT", "reject invalid credit amount")
+end
+check(service.credit(target, 25, 'bad"reason', key, credited) == nil, "reject JSON injection in the ledger reason")
+check(service.credit(target, 25, "mission.reward", string.rep("x",161), credited) == nil, "enforce key length")
+check(#requests == 0 and callbackCount == 0, "invalid requests do not reach the bridge or call observers")
+
+reject = true
+rejected, errorCode = service.credit(target, 25, "mission.reward", key, credited)
+check(rejected == nil and errorCode == "THROTTLED" and callbackCount == 0, "admission failure remains retryable")
+reject = false
+online[1] = nil
+local id = assert(service.credit(target, 25, "mission.reward", key, credited))
+check(requests[1].endpoint == "credit-enum-value" and requests[1].params ==
+    '{"runtimeUuid":"' .. uuid .. '","steamId":"76561198000000001","sourceServerId":2,"amount":25,"reason":"mission.reward","idempotencyKey":"' .. key .. '"}',
+    "an admitted credit uses the original server target, reason and key after disconnect")
+requests[1].callback({requestId = id, ok = false, error = "TIMEOUT"})
+check(callbackCount == 1 and not result.ok and result.error == "TIMEOUT", "ambiguous failures return to the caller")
+id = assert(service.credit(target, 25, "mission.reward", key, credited))
+check(requests[2].params == requests[1].params, "retry reuses the original credit envelope")
+requests[2].callback({requestId = id, ok = true, balance = 225, transactionId = "receipt", idempotencyKey = "wrong-key"})
+check(callbackCount == 2 and not result.ok, "a receipt for another key cannot settle the operation")
+id = assert(service.credit(target, 25, "mission.reward", key, credited))
+local receipt = {requestId = id, ok = true, balance = 225, transactionId = "receipt", idempotencyKey = key}
+requests[3].callback(receipt)
+requests[3].callback(receipt)
+check(callbackCount == 3 and result.ok and result.balance == 225 and result.transactionId == "receipt",
+    "the acknowledged mutation settles once with the backend receipt")
+
 print("Passed " .. checks .. " wallet assertions (production Lua, mocked engine/API boundaries).")

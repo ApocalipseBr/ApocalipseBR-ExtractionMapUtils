@@ -40,6 +40,19 @@
             "build": {
                 "modInfo": "auto-if-missing"
             }
+        },
+        "themission": {
+            "name": "TheMission",
+            "description": "",
+            "poster": "poster.png",
+            "icon": "icon.png",
+            "build": {
+                "modInfo": "auto-if-missing"
+            }
+        },
+        "apocbrquests": {
+            "name": "ApocBrQuests",
+            "description": ""
         }
     },
     "excludes": []

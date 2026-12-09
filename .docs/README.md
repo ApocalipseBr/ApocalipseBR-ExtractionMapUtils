@@ -7,6 +7,8 @@ integration. Repository conventions live in [AGENTS.md](../AGENTS.md).
 
 ## Features
 
+- [ApocBR quest packs](features/apocbr-quest-packs.md): shared Lua registration, Discovery categories, and the Workshop engine-parts quest.
+
 - [Courier recovery startup hotfix](hotfixes/wallet-courier-recovery-kahlua.md): fixes the unavailable `next()` call that blocked market persistence after polling removal.
 
 - [Wallet entity persistence](features/wallet-entity-persistence.md): pack dependency, scoped game_runtime.mod_data mapping, atomic market projections and asynchronous trade checkpoints.
@@ -76,6 +78,8 @@ Future event activation and database integration should receive their own featur
 documents when designed. Mark proposals as planned until implemented.
 
 ## Hotfixes
+
+- [Wallet exact-item fulfillment](hotfixes/wallet-exact-item-fulfillment.md) requires a native snapshot for market purchases and recoveries.
 
 - [Wallet modded item names](hotfixes/wallet-modded-item-names.md) uses installed display names for raw item IDs in the radio lists.
 

@@ -19,6 +19,7 @@ local function canonical(v)
     return '{'..table.concat(out,';')..'}'
 end
 local requests,responses,defined={},{},nil
+local localizedMarketSearch=false
 local database,revision,busy=nil,0,false
 local lastMutation,lastBody,encodedValues=nil,nil,0
 ApocBRModEntities={
@@ -49,7 +50,8 @@ local function ack(status,commitUnknown)
     if request.action=='load' then
         local rows={}
         for _,row in pairs(database or {}) do rows[#rows+1]=copy(row) end
-        responses[#responses+1]=database and {id=request.id,status='OK',records=rows,revision=tostring(revision)} or {id=request.id,status='NOT_FOUND'}
+        responses[#responses+1]=database and {id=request.id,status='OK',records=rows,revision=tostring(revision),
+            localizedMarketSearch=localizedMarketSearch} or {id=request.id,status='NOT_FOUND'}
     else
         local actual=status or 'OK'
         if status=='OK' or status==nil or commitUnknown then
@@ -100,10 +102,27 @@ ack();tick();check(effects==2 and tostring(revision)==S.revision,'identical comm
 S.run('metadata',function()S.modData('inventory','17').ApocWalletCourier='courier-1';S.persist()end)
 tick();ack('OK');tick()
 check(S.data().itemData['inventory:17'].values.ApocWalletCourier=='courier-1','object ModData shares entity checkpoint')
+local function searchDocument(version,nameTypes,suffix)
+    local result
+    S.run('catalog-test',function()
+        result=S.marketCatalog('market','76561198000000001',2,'Traje: raro',nameTypes)
+    end)
+    tick()
+    local request=table.remove(requests,1)
+    check(request and request.name=='ApocWallet.MarketCatalog.'..version..'.market:76561198000000001:2:'..suffix,
+        'the shared catalog uses the negotiated '..version..' request')
+    responses[#responses+1]={id=request.id,status='OK',listings={},page=1,pages=1}
+    tick()
+    check(result and result.status=='OK','the catalog reads through the pack facade')
+end
+searchDocument('v1','Mod.TacSuit','Traje: raro')
 -- Reinitializing the store reads SQL and ignores stale native GlobalModData.
+localizedMarketSearch=true
 ApocWallet.EntityStore=nil;package.loaded['ApocWallet/EntityStore']=nil
 S=require 'ApocWallet/EntityStore';S.update();ack();tick()
 check(S.ready() and legacyReads==1 and S.data().marker=='busy','SQL remains authoritative on restart')
+searchDocument('v2','Mod.TacSuit','Mod.TacSuit:Traje: raro')
+searchDocument('v1','','Traje: raro')
 -- Run the real pickup service through delayed entity acknowledgments, including
 -- a player moving the item while SQL is in flight.
 function isClient() return false end
