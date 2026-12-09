@@ -14,7 +14,7 @@ assert len(keys) >= 28
 assert 'UI_ApocWallet_MarketTune' in keys
 for lang, catalog in catalogs.items():
     assert all(key.startswith('UI_ApocWallet_') and value for key, value in catalog.items())
-    assert all('?' not in value and '\ufffd' not in value for value in catalog.values())
+    assert all('?' not in value.removesuffix('?') and '\ufffd' not in value for value in catalog.values())
     assert (translate / lang / 'language.txt').is_file()
     for key, value in catalog.items():
         placeholders = re.findall(r'%\d', value)

@@ -13,12 +13,12 @@ instances stopped during conversion; V50 projections become historical archives.
 
 ## Player interaction
 
-The connected **Menu** key and expired-stock **Gerenciar** actions open their
-context menus at the current screen cursor. Native context-menu animation and
-screen-edge handling remain in effect. See the [cursor placement hotfix](../hotfixes/wallet-context-menu-cursor.md).
+Expired-stock **Gerenciar** opens its context menu at the current screen
+cursor. See the [cursor placement hotfix](../hotfixes/wallet-context-menu-cursor.md).
 
-Open the existing wallet radio, power its two-way device, then press
-**Sintonizar**. The player calls the Rede do Mercado with their deterministic
+Use **Abrir carteira** on an accessible two-way radio, then press **Sintonizar**.
+Players can open the Wallet and use the market with the radio turned off or
+without a battery. The player calls the Rede do Mercado with their deterministic
 sector. Static plays while tuning; after the server validates the radio, a short
 handshake finishes and the operator acknowledges. The operator's snapshot
 portrait appears in the radio display. This contact is a presentation of the
@@ -28,15 +28,21 @@ of market inactivity across closing/reconnects, and transmit rendered PTBR lines
 from startup-loaded database pools. The operator name appears in the display
 and transcript. Server restart clears the in-memory contact assignments.
 
-The six physical keys, in their existing skin positions:
+The operator screen shows **Ver mercado**, **Vender um item**, and **Meus itens
+expirados** beside the portrait. Each button opens page one of its corresponding
+view. The buttons are visible when connected and return after closing the item
+preview. Compact radios can use shorter button labels with the full text in a
+tooltip.
+
+The six physical keys use their existing skin positions.
 
 | Key | Offline | Connected |
 | --- | --- | --- |
 | 1 | Sintonizar | Comprar / Anunciar / Gerenciar expired stock |
-| 2 | Visual | Menu: Mercado, Mochila, Meus expirados, Buscar por nome, Limpar busca |
+| 2 | Visual | Buscar por nome |
 | 3 | Anterior, disabled | Previous page |
 | 4 | Próxima, disabled | Next page |
-| 5 | Boletim, disabled | Refresh bulletin and displayed balance |
+| 5 | Limpar busca, disabled | Limpar busca, enabled when a filter is active |
 | 6 | Encerrar | Hang up and close |
 
 Comprar asks quantity. Anunciar asks quantity and price **per unit**. The inventory
@@ -54,12 +60,14 @@ later ETA syncs update text without repeated chatter. Page requests allow one
 short player/operator exchange per five seconds, with actual navigation paced
 at 350 ms. Silent purchase-status polling does not produce gossip. Lines are
 spaced 1.4 seconds apart and the outgoing queue remains bounded at 24 lines.
-The display beside the operator portrait now holds a scrollable, wrapped
-transcript of all player/operator/drone lines emitted during the open wallet
-session. It follows new messages while at the bottom and preserves the scroll
-position when reading older messages. Resizing/skin layout rewraps the transcript;
-closing the session releases its history. The two-line log strip and native
-player/radio text remain available. Drone manifests use their own three-second
+The former last-message strip holds the scrollable, wrapped transcript of
+player, operator and drone lines emitted during the open session. Words and
+cargo references stay together when they fit on a line. See the
+[transcript wrapping hotfix](../hotfixes/wallet-transcript-word-wrap.md). Scroll over
+the strip to read older messages. It follows new messages while at the bottom
+and keeps the existing offset while reading older messages. Resizing or changing
+skins rewraps the transcript, and closing the session releases its history.
+Native player and radio text remains available. Drone manifests use their own three-second
 spacing, as described in the [courier guide](wallet-courier-delivery.md). All captions, dialogs,
 and player request speech use PTBR keys with matching EN/PTBR fallback catalogs.
 Operator responses are selected and rendered on the server from PTBR gossip
@@ -91,8 +99,8 @@ speech, the animated portrait, audio and controls. `RadioMarketController.lua`
 attaches these to the existing wallet windows without a RadioTraders dependency.
 
 The native server command supplies the player. Tune and subsequent page/post/buy
-requests resolve the actual inventory/world/vehicle radio, verify two-way/power
-state, and verify proximity/ownership. The server derives the character identity;
+requests resolve the actual inventory/world/vehicle radio and verify its two-way
+capability and proximity or ownership. The server derives the character identity;
 client identity, buyer prices, fulfillment item types and balances are ignored.
 Server-side admission limits reject rapid commands. A radio session lasts at most
 30 minutes without activity. MarketStatus is private to the authenticated buyer.
@@ -154,9 +162,8 @@ Existing listings with a saved deadline keep it. Legacy listings without a
 deadline use their stored publication or creation time.
 Those at least 7 days old expire on access or update.
 
-The connected radio's **Menu** key opens Mercado, Mochila, Meus expirados,
-Buscar por nome and Limpar busca. In **Meus expirados**, select a listing and
-press **Gerenciar** to choose:
+On the connected operator screen, open **Meus itens expirados** and select a
+listing. The **Gerenciar** key opens the available actions.
 
 - **Recuperar itens**: return all remaining unsold units by the existing courier
   to the seller's server-captured current square, retaining native item blobs.
@@ -192,7 +199,7 @@ Name search is server-side literal substring matching, applied **before
 pagination** to market, inventory and expired-item views. It ignores ASCII letter
 case, preserves the query across navigation/refresh, resets to page 1 for a new
 search, and accepts at most 100 bytes without control characters. Clearing search
-restores the full view. Matching uses the item name already shown by the server;
+restores page one of the current view. Matching uses the item name already shown by the server;
 non-ASCII letters retain Lua's native case semantics. No patterns are evaluated.
 
 Inspection of installed RadioTraders Workshop `3807707103` found
@@ -201,6 +208,71 @@ script definitions by include/exclude hashes and a callback. No player-facing
 name-search UI was found in its Lua code. Wallet search is independent of that
 helper and does not add a RadioTraders dependency. New controls/messages use the
 existing EN and PTBR `UI.json` catalogs with the existing PTBR fallback policy.
+
+## Item icons and inspection
+
+Market, backpack and expired-stock rows show the installed item's icon beside
+its name, cargo code, quantity and price. The client resolves the full item
+type already sent by the server. Missing client definitions show a question
+mark, and the row remains available for its normal actions. When the server
+name contains a raw item ID, the client substitutes the installed item's
+display name and preserves condition tags. If no display name is available,
+the client splits the ID into readable words. The search still matches server
+catalog names. See the [item name hotfix](../hotfixes/wallet-modded-item-names.md).
+
+Selecting a row with the mouse opens its details in the radio display.
+**Fechar** in the upper-right corner returns to the operator screen and keeps
+the market session and selected row. Use the wheel to scroll the details and Shift+wheel to pan a wide tooltip. The
+display uses the native inventory detail renderer on a temporary item created
+locally from its script definition. It shows base item stats. Condition,
+contents, attachments and other state specific to listed copies remain in
+the server's custody records and are unavailable to the preview.
+
+Build 42's `ISInventoryPane.lua` opens `ISToolTipInv` on hover. That widget calls
+`InventoryItem:DoTooltip(ObjectTooltip)`, the same renderer used by
+`UI/MarketItemPreview.lua` for the click preview.
+
+Verification (2026-12-09) from the repository root
+
+- `npm exec --yes --package=fengari-node-cli -- fengari tests/wallet-market-client.lua`
+  passed 74 checks with native widget stubs. New coverage includes icons in all
+  three views, exact-type lookup, fallback icons, preview rendering and
+  scrolling, layout reflow and clearing stale previews, and transcript placement
+  and scroll height.
+- The same command with `tests/wallet-market.lua`, `tests/wallet-radio-ui.lua`
+  and `tests/wallet-courier-client.lua` passed 107, 67 and 24 checks respectively.
+- `py -3 tests/wallet-translations.py` and `git diff --check` passed.
+  Native clipping, tooltip readability and both radio skins still need
+  an in-game pass.
+
+Preview close verification (2026-12-09) used the same commands above. The
+market client harness passed 81 checks and the radio UI harness passed 67.
+The new checks cover button placement, dismissal, reopening, and restoring
+the operator display without a network request. In-game placement remains
+unverified.
+
+Operator controls verification (2026-12-09) used the same commands above.
+The market client harness passed 98 checks. New coverage includes the three
+operator choices, direct search and clear, the current view and page after
+clearing, and short labels in a compact handheld layout. The radio UI harness
+passed 67 checks, the market service passed 110, and catalog validation passed.
+The button layout still needs an in-game check.
+
+## Radio access without power
+
+The 2026-12-09 change uses `MarketService.lua`'s existing device resolver for
+tuning and all subsequent market requests. It accepts an accessible two-way
+radio regardless of power. The client leaves the physical device's state as is.
+The EN and PTBR prompts say to tune in, and the operator category
+`error_device_access` supplies current guidance when the player loses access.
+See the [operator pool categories](wallet-market-operators.md).
+
+From the repository root, run `npm exec --yes --package=fengari-node-cli -- fengari tests/<name>.lua`.
+`wallet-market` passed 110 checks, including tuning and trading while off,
+continuing after switching off, and rejecting one-way and other players' radios.
+`wallet-radio-access` passed 27 checks, including balance-window access while off.
+`wallet-operators` passed 106 checks. `py -3 tests/wallet-translations.py` and
+`git diff --check` passed. These checks use mocked engine boundaries.
 
 ## Seller-credit backend contract
 
@@ -289,7 +361,7 @@ py -3 tests/wallet-translations.py
   passed with 371 sources / 1062 classes, artifact directory
   `42.22.2/artifacts/market-radio-2026-11-11` in the Java patches repository.
 
-Pending in-game verification: radio inventory/world/vehicle power synchronization,
+Pending in-game verification: access to switched-off inventory, world and vehicle radios,
 native speech bubbles, modal focus, portrait and sound appearance, item removal
 replication, unloaded offline delivery, and the real debit/seller-credit backend.
 No deployment was performed.

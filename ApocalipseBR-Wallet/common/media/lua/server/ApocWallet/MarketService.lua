@@ -127,8 +127,7 @@ local function radio(player,locator)
     if not r then return nil end
     local ok,valid=pcall(function()
         local dd=r:getDeviceData()
-        return dd and dd:getIsTwoWay() and dd:getIsTurnedOn()
-            and (not dd:getIsBatteryPowered() or dd:getHasBattery() and dd:getPower()>0)
+        return dd and dd:getIsTwoWay()
     end)
     return ok and valid and r or nil
 end
@@ -139,7 +138,7 @@ local function reply(player,token,fields)
         local operator=session.operator
         fields.operator=Operators.presentation(operator)
         local categories={posted='posted',reserved='reserved',bought='bought',reposted='reposted',recovered='recovered'}
-        local errors={RADIO='error_radio',SIGNAL='error_signal',WAIT='error_wait',ITEM='error_item',
+        local errors={RADIO='error_device_access',SIGNAL='error_signal',WAIT='error_wait',ITEM='error_item',
             SOLD='error_sold',FUNDS='error_funds',STORAGE='error_storage'}
         local category=fields.ok and categories[fields.kind] or errors[fields.error]
         if fields.ok and fields.kind=='page' then

@@ -56,9 +56,11 @@ local function player(index)
     function p:getUsername() return 'player'..index end
     function p:getOnlineID() return index end
     local r=item(100+index,'Base.WalkieTalkie1')
-    r.on=true
-    function r:getDeviceData() return {getIsTwoWay=function() return true end,getIsTurnedOn=function() return r.on end,
-        getIsBatteryPowered=function() return false end} end
+    r.on=index==1
+    r.twoWay=true
+    function r:getDeviceData() return {getIsTwoWay=function() return r.twoWay end,getIsTurnedOn=function() return r.on end,
+        getIsBatteryPowered=function() return true end,getHasBattery=function() return r.on end,
+        getPower=function() return r.on and 1 or 0 end} end
     inv:add(r); p.radio=r
     players[#players+1]=p
     return p
@@ -86,7 +88,7 @@ local function command(p,cmd,args)
 end
 for _,p in ipairs(players) do
     local result=command(p,'MarketTune',{token='tune'..p.index,radio={itemId=p.radio.id}})
-    check(result and result.ok and result.rows and #result.rows==0,'tune authenticates radio and returns player-only empty market')
+    check(result and result.ok and result.rows and #result.rows==0,'tune opens the player market even with an off radio and no battery')
 end
 local axe1,axe2=item(1,nil,37),item(2,nil,83)
 seller:getInventory():add(axe1); seller:getInventory():add(axe2)
@@ -163,12 +165,18 @@ callbacks[request.id]({requestId=request.id,ok=false,status=402,error='HTTP_402'
 time=time+1000; M.update()
 check(selfTx.state=='failed' and M.data().listings['2'].units[1].state=='available','failed debit releases reservation without consuming cargo')
 seller.radio.on=false
-local denied=command(seller,'MarketPage',{token='off',mode='market',page=1})
-check(denied and not denied.ok and denied.error=='RADIO','radio access is revalidated server-side')
-seller.radio.on=true
+local offPage=command(seller,'MarketPage',{token='off',mode='market',page=1})
+check(offPage and offPage.ok and offPage.kind=='page','turning off the radio keeps the existing market session usable')
+seller.radio.twoWay=false
+local denied=command(seller,'MarketPage',{token='one-way',mode='market',page=1})
+check(denied and not denied.ok and denied.error=='RADIO','radio capability is revalidated server-side')
+check(denied.gossip and denied.gossip:find('bidirecional',1,true),'unavailable-radio feedback describes device access')
+seller.radio.twoWay=true
+local unauthorized=command(seller,'MarketTune',{token='foreign-radio',radio={itemId=buyer.radio.id}})
+check(unauthorized and not unauthorized.ok and unauthorized.error=='RADIO','an off radio carried by a different player cannot open a market session')
 command(seller,'MarketTune',{token='retune',radio={itemId=seller.radio.id}})
 local selfSuccess=command(seller,'MarketBuy',{token='buyself2',listingId='2',count=1})
-check(selfSuccess and selfSuccess.kind=='reserved','own listing can be reserved after a failed attempt')
+check(selfSuccess and selfSuccess.kind=='reserved','own listing can be reserved after a failed attempt while the radio remains off')
 -- Crash boundary: reservation persisted before the debit was queued. Reconcile
 -- from the trusted snapshots with no live player or tune session.
 package.loaded['ApocWallet/MarketService']=nil; ApocWallet.MarketService=nil

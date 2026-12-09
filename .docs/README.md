@@ -77,6 +77,10 @@ documents when designed. Mark proposals as planned until implemented.
 
 ## Hotfixes
 
+- [Wallet modded item names](hotfixes/wallet-modded-item-names.md) uses installed display names for raw item IDs in the radio lists.
+
+- [Wallet transcript word wrapping](hotfixes/wallet-transcript-word-wrap.md) keeps words and cargo references together when they fit on a line.
+
 - [Wallet expired-list refresh after repost](hotfixes/wallet-repost-expired-refresh.md): pace automatic refreshes and retain them across server admission backpressure.
 
 - [Wallet context menus at the cursor](hotfixes/wallet-context-menu-cursor.md): radio Menu and expired-stock actions open at the current cursor.

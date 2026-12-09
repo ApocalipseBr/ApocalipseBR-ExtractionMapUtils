@@ -11,7 +11,7 @@ local requirements={
     posted={'item','count','page'},reserved={'item','count','page'},bought={'item','count','page'},
     reposted={'item','page'},recovered={'item','page'},error_item={'item','page'},
     error_sold={'item','page'},error_funds={'item','page'},error_refused={'page'},
-    error_radio={},error_signal={},error_wait={},error_storage={},eta_pickup={'seconds'},eta_delivery={'seconds'},
+    error_device_access={},error_signal={},error_wait={},error_storage={},eta_pickup={'seconds'},eta_delivery={'seconds'},
 }
 local placeholders={operator=true,page=true,item=true,count=true,seconds=true}
 Gossip.requirements=requirements

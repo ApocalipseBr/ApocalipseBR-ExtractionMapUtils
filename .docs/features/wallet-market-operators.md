@@ -90,7 +90,7 @@ loaded after startup.
 Each built-in operator has ten distinct database lines for each of nineteen
 categories, totaling 380 lines. The categories are `greeting`, `page_market`,
 `page_inventory`, `page_expired`, `posted`, `reserved`, `bought`, `reposted`,
-`recovered`, `error_radio`, `error_signal`, `error_wait`, `error_item`,
+`recovered`, `error_device_access`, `error_signal`, `error_wait`, `error_item`,
 `error_sold`, `error_funds`, `error_refused`, `error_storage`, `eta_pickup` and
 `eta_delivery`. Name search, clearing search and page navigation use the category
 for the requested view. Drone cargo manifests retain their separate drone voice.

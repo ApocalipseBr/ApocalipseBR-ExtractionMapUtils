@@ -120,8 +120,9 @@ by the existing wallet service and detach when idle.
 Layout is proportional to the ported skin coordinates. Initial size, drag
 release and explicit resolution/player changes clamp/reflow within the owning
 player's split-screen viewport. There is no per-frame viewport or identity
-polling. Radio power, battery, hand placement and trader availability do not
-gate this read-only UI; native two-way device recognition is required at open.
+polling. The balance window is available on an accessible two-way device even
+when its power is off or its battery is missing. See the
+[player market guide](wallet-player-market.md) for tuning and trading.
 
 The radio hook and context/event registrations have installation guards.
 Wallet classes, globals, textures, command module and translations have their

@@ -1,4 +1,4 @@
-name=ApocalipseBR - Extraction Map Utils
+name=ApocalipseBR - NPCs & market
 id=ApocalipseBR-ExtractionMapUtils
 author=Hypothetic
 description=Event lobby utilities: military fence perimeter and RCON exit removal, login relocation, and world map/minimap reveal.

@@ -8,8 +8,15 @@ function isServer() return false end
 function isClient() return true end
 function getTimestampMs() return time end
 function instanceof(o,k) return o and (o.kind==k or k=='InventoryItem' and o.item) end
+local uiLabels={
+    UI_ApocWallet_MarketSearch='Buscar por nome',UI_ApocWallet_MarketSearchShort='Buscar',
+    UI_ApocWallet_MarketClearSearch='Limpar busca',UI_ApocWallet_MarketClearSearchShort='Limpar',
+    UI_ApocWallet_MarketViewListings='Ver mercado',UI_ApocWallet_MarketSellItem='Vender um item',
+    UI_ApocWallet_MarketExpired='Meus itens expirados',UI_ApocWallet_MarketExpiredShort='Expirados',
+    UI_ApocWallet_MarketOperatorPrompt='Canal aberto, o que deseja?',
+}
 function getText(key,...)
-    local out=key
+    local out=uiLabels[key] or key
     for _,a in ipairs({...}) do out=out..' '..tostring(a) end
     return out
 end
@@ -58,7 +65,7 @@ time=time+400
 Client.page(s,'market',1)
 check(#dialogue.queue==before+2,'rapid page navigation does not add gossip')
 Client.receive({onlineId=7,token=s.pending.token,ok=true,kind='page',mode='market',page=1,pages=2,rows={}})
-local row={id='3',name='Axe',price=30,code='CARGA-01234',count=2,ids={1,2}}
+local row={id='3',type='Base.Axe',name='Axe',price=30,code='CARGA-01234',count=2,ids={1,2}}
 Client.post(s,row,2,30)
 local postToken=s.pending.token
 check(packets[#packets].command=='MarketPost' and packets[#packets].args.price==30,'posting uses selected inventory IDs and seller terms')
@@ -91,13 +98,69 @@ Client.courierETA({onlineId=7,id='courier1',kind='delivery',seconds=30})
 check(#s.dialogue.queue==etaCount+1,'ETA refresh does not repeatedly speak')
 -- Attach the real market panel to mocked native widgets.
 package.loaded['ISUI/ISScrollingListBox']=true; package.loaded['ISUI/ISContextMenu']=true; package.loaded['ISUI/ISButton']=true; package.loaded['ISUI/ISTextBox']=true
+package.loaded['ISUI/ISPanel']=true
 local function widget()
     local w={}
-    for _,field in ipairs({'X','Y','Width','Height','Title','Tooltip','Enable'}) do w['set'..field]=function(self,v) self[field]=v end end
+    for _,field in ipairs({'X','Y','Width','Height','Title','Tooltip','Enable','Visible'}) do w['set'..field]=function(self,v) self[field]=v end end
     function w:initialise() end; function w:instantiate() end
     return w
 end
-ISButton={new=function(_,x,y,w,h,title,target,onclick) local b=widget(); b.onclick=onclick; return b end}
+local axeIcon={path='Item_Axe'}
+local scriptLookups,instances,measured,drawn=0,0,0,0
+local axeScript={getFullName=function() return 'Base.Axe' end,getNormalTexture=function() return axeIcon end,getDisplayName=function() return 'Axe' end}
+local torchScript={getFullName=function() return 'Base.Torch' end,getNormalTexture=function() end,
+    getIcon=function() return 'Torch' end,getDisplayName=function() return 'Torch' end}
+local scriptItems={['Base.Axe']=axeScript,['Base.Torch']=torchScript,['Missing.Axe']=axeScript}
+local function itemScript(fullType,displayName)
+    scriptItems[fullType]={
+        getFullName=function() return fullType end,getNormalTexture=function() return axeIcon end,
+        getDisplayName=function() return displayName end,
+    }
+end
+itemScript('LabItems.CmpSyringeWithCure','Cura Experimental')
+itemScript('LTW.LegendaryTacticalSword','Espada Tática Lendária')
+itemScript('ISA.WiredCarBattery','ISA.WiredCarBattery')
+function getScriptManager()
+    return {FindItem=function(_,fullType,defaultsToBase)
+        assert(defaultsToBase==false)
+        scriptLookups=scriptLookups+1
+        return scriptItems[fullType]
+    end}
+end
+local previewItem={}
+function previewItem:DoTooltip(tooltip)
+    if tooltip.measureOnly then measured=measured+1 else drawn=drawn+1 end
+    tooltip.Width,tooltip.Height=450,300
+end
+function instanceItem(item)
+    assert(item==axeScript)
+    instances=instances+1
+    return previewItem
+end
+ObjectTooltip={new=function()
+    local tooltip=widget()
+    function tooltip:getWidth() return self.Width end
+    function tooltip:getHeight() return self.Height end
+    function tooltip:setMeasureOnly(v) self.measureOnly=v end
+    function tooltip:setCharacter(v) self.character=v end
+    return tooltip
+end}
+ISPanel={new=function()
+    local pane=widget()
+    function pane:getWidth() return self.Width end
+    function pane:getHeight() return self.Height end
+    function pane:getAbsoluteX() return self.X+10 end
+    function pane:getAbsoluteY() return self.Y+20 end
+    function pane:setStencilRect(x,y,w,h) self.clip={x,y,w,h} end
+    function pane:clearStencilRect() self.clipCleared=true end
+    return pane
+end}
+local shift=false
+function isShiftKeyDown() return shift end
+ISButton={new=function(_,x,y,w,h,title,target,onclick) local b=widget(); b.onclick=onclick; b.title=title
+    function b:setTitle(value) self.title=value end
+    return b
+end}
 ISScrollingListBox={new=function()
     local w=widget(); w.items={}; w.width=100; w.height=100; w.scroll=0
     function w:setWidth(v) self.width=v end
@@ -105,9 +168,13 @@ ISScrollingListBox={new=function()
     function w:getHeight() return self.height end
     function w:getYScroll() return self.scroll end
     function w:setYScroll(v) self.scroll=v end
-    function w:getScrollHeight() return #self.items*(self.itemheight or 16) end
+    function w:getScrollHeight() return self.scrollHeight or 0 end
+    function w:setScrollHeight(v) self.scrollHeight=v end
     function w:clear() self.items={} end
-    function w:addItem(text,item) self.items[#self.items+1]={text=text,item=item} end
+    function w:addItem(text,item)
+        self.items[#self.items+1]={text=text,item=item}
+        self:setScrollHeight(self:getScrollHeight()+self.itemheight)
+    end
     return w
 end}
 local modal
@@ -123,8 +190,13 @@ function win:layout() end; function win:setBalanceState() end
 win.refreshButton=widget(); win.skinButton=widget(); win.walletCloseButton=widget()
 win.list={items={},width=450}
 function win.list:clear() self.items={} end
-function win.list:addItem(name,row) self.items[#self.items+1]={item=row} end
-for _,method in ipairs({'drawText','drawTextCentre','drawRect','drawTextureScaled'}) do win[method]=function() end end
+function win.list:setScrollHeight() end
+function win.list:setOnMouseDownFunction(target,callback) self.click=function(row) callback(target,row) end end
+function win.list:drawRect() end
+function win.list:drawTextureScaledAspect(texture,x,y,w,h) self.iconDraw={texture,x,y,w,h} end
+function win.list:drawText(text,x) self.textDraw={text,x} end
+function win.list:addItem(name,row) self.items[#self.items+1]={text=name,item=row} end
+for _,method in ipairs({'drawText','drawTextCentre','drawRect','drawTextureScaled','drawTextureScaledAspect'}) do win[method]=function() end end
 win.actions={refresh=function() end}
 local menuOptions,menuPosition
 local mouseX,mouseY=1250,740
@@ -137,7 +209,7 @@ ISContextMenu={get=function(index,x,y)
 end}
 local Panel=require 'ApocWallet/UI/MarketPanel'
 Panel.attach(win)
-check(win.marketPrev and win.marketNext and win.marketRefresh,'six physical keys have market controls')
+check(win.marketPrev and win.marketNext and win.marketClearSearch,'six physical keys have market controls')
 s.pending=nil; s.needsRefresh=nil; s.rows={row}; s.mode='market'; row.name='Axe'; row.price=30
 Panel.populate(win)
 Panel.action(win)
@@ -150,19 +222,154 @@ check(measures==beforeMeasure,'market render performs no text measurement or net
 check(textures==16,'ported operator frames cached once')
 check(texturePaths['media/textures/ApocWallet/operator/ironcontrol_00.png'] and texturePaths['media/textures/ApocWallet/operator/ironcontrol_15.png'],'selected female portrait uses the full ironcontrol sequence')
 check(win.marketOperatorDisplay=='IRON ECHO','operator name replaces generic display label')
+check(win.marketChat.X==win.L.log[1]+2 and win.marketChat.Y==win.L.log[2]+2,
+    'the transcript occupies the original last-message strip')
+check(win.marketPreview.X==win.L.feed[1]+4 and win.marketPreview.Y>win.L.feed[2],
+    'the inspection panel occupies the radio feed')
+check(instances==0 and not win.marketPreview.Visible and not win.marketPreviewClose.Visible,
+    'the operator screen starts with the item preview and its close button hidden')
+local beforeIcons=scriptLookups
+for _,mode in ipairs({'market','inventory','expired'}) do
+    s.mode=mode
+    Panel.populate(win)
+    win.list:doDrawItem(4,win.list.items[1])
+    check(win.list.iconDraw[1]==axeIcon and win.list.iconDraw[2]<win.list.textDraw[2],
+        mode..' draws the item icon to the left of both text lines')
+end
+check(scriptLookups==beforeIcons,'reusing item icons requires no new script lookup across views')
+s.mode='market'
+local beforeClickPackets=#packets
+win.list.click(row)
+check(win.marketInspected==row and win.marketPreview.Visible and instances==1 and measured==1
+    and win.marketPreview.tooltip.character==win.player,'click measures the native base-item tooltip and binds the player')
+local previewClose=win.marketPreviewClose
+check(not win.marketViews[1].Visible and not win.marketViews[2].Visible and not win.marketViews[3].Visible,
+    'operator navigation is hidden behind the item preview')
+check(previewClose.Visible and previewClose.title=='UI_ApocWallet_Close'
+    and previewClose.X+previewClose.Width < win.L.feed[1]+win.L.feed[3],
+    'the preview shows the localized Fechar button inside the top right of the feed')
+check(getTextManager():MeasureStringX(UIFont.Small,win.marketPreviewHeading)+win.L.feed[1]+win.fontHeight*2+12 <= previewClose.X,
+    'the item title leaves space for Fechar')
+check(#packets==beforeClickPackets,'inspection never sends a transaction request')
+local pane=win.marketPreview
+check(pane:onMouseWheel(1) and pane.offsetY==24,'long details scroll vertically')
+shift=true
+check(pane:onMouseWheel(1) and pane.offsetX==8,'wide details scroll horizontally and clamp to the content')
+shift=false
+pane:render()
+check(drawn==1 and pane.clip[3]==pane.Width and pane.clipCleared
+    and pane.tooltip.X==pane:getAbsoluteX()-pane.offsetX and pane.tooltip.Y==pane:getAbsoluteY()-pane.offsetY,
+    'native details draw within a clipped panel at the scrolled position')
+win:layout()
+check(pane.Visible and previewClose.Visible and win.marketInspected==row and instances==1,'radio reflow keeps the inspected item')
+local selectedPage,selectedRow,history,savedPending=s.page,win.list.selected,s.dialogue.history,s.pending
+previewClose.onclick(win)
+check(not pane.Visible and not previewClose.Visible and not win.marketInspected and not pane.item,
+    'Fechar dismisses the preview and its button')
+local operatorDrawn=false
+local drawText=win.drawText
+function win:drawText(text,...) if text==self.marketOperatorDisplay then operatorDrawn=true end end
+Panel.render(win)
+win.drawText=drawText
+check(win.marketViews[1].Visible and win.marketViews[2].Visible and win.marketViews[3].Visible,
+    'Fechar restores the three operator navigation buttons')
+check(operatorDrawn and s.state=='connected' and s.page==selectedPage and win.list.selected==selectedRow
+    and s.dialogue.history==history and s.pending==savedPending and #packets==beforeClickPackets,
+    'Fechar restores the operator without a network request or changes to market selection or session')
+win.list.click(row)
+check(pane.Visible and previewClose.Visible,'the same item can be inspected again')
+s.rows={}; Panel.populate(win)
+check(not pane.Visible and not previewClose.Visible and not win.marketInspected,'a different page clears stale item details')
+s.rows={row}; Panel.populate(win)
 local Portrait=require 'ApocWallet/OperatorPortrait'
 Portrait.draw(win,0,0,50,60,'connected',0,{texturePrefix='control_'})
 Portrait.draw(win,0,0,50,60,'connected',0,iron)
 check(textures==32 and texturePaths['media/textures/ApocWallet/operator/control_00.png'],'portrait caches both operators independently')
+local unknown={type='Missing.Axe',name='AF AF',code='CARGA-00000',count=1}
+local torch={type='Base.Torch',name='Torch',code='CARGA-00001',count=1}
+s.rows={row,unknown,torch}; Panel.populate(win)
+check(unknown.icon.path=='media/ui/foraging/questionMark.png' and torch.icon.path=='Item_Torch',
+    'missing mod definitions use a question mark and script icon names provide a fallback')
+win.list.click(unknown)
+check(not pane.Visible and previewClose.Visible and instances==2 and win.marketInspected==unknown,
+    'missing mod definitions cannot preview a different item with the same short name')
+s.rows={row}; Panel.populate(win)
+local syringe={type='LabItems.CmpSyringeWithCure',name='LabItems.CmpSyringeWithCure',code='CARGA-21007',count=4}
+local sword={type='LTW.LegendaryTacticalSword',name='LTW.LegendaryTacticalSword (Ensanguentado)',code='CARGA-26238',count=1}
+local battery={type='ISA.WiredCarBattery',name='WiredCarBattery',code='CARGA-79873',count=4}
+local powerBank={type='Missing.PowerBank',name='PowerBank',code='CARGA-64682',count=1}
+local custom={type='LabItems.CmpSyringeWithCure',name='Seringa da equipe',code='CARGA-21007',count=1}
+s.rows={syringe,sword,battery,powerBank,custom}
+for _,mode in ipairs({'market','inventory','expired'}) do
+    s.mode=mode
+    Panel.populate(win)
+    check(win.list.items[1].text=='Cura Experimental'
+        and win.list.items[2].text=='Espada Tática Lendária (Ensanguentado)',
+        mode..' shows localized names and preserves item condition labels')
+    check(win.list.items[3].text=='Wired Car Battery' and win.list.items[4].text=='Power Bank'
+        and win.list.items[5].text=='Seringa da equipe',
+        mode..' makes untranslated identifiers readable and preserves custom names')
+end
+check(syringe.name=='LabItems.CmpSyringeWithCure' and sword.type=='LTW.LegendaryTacticalSword',
+    'display name lookup keeps the authoritative item identity and listing name')
+win.list.click(syringe)
+check(win.marketPreviewHeading=='Cura Experimental','item preview uses the same localized heading as the list')
+s.mode='market'; s.rows={row}; Panel.populate(win)
 s.pending=nil; s.transaction=nil; s.nextNavigation=0
-Panel.menu(win)
-check(#menuOptions==5,'menu offers market, inventory, expired stock, search and clear')
-check(menuPosition.playerIndex==win.playerIndex and menuPosition.x==mouseX and menuPosition.y==mouseY,
-    'menu opens at screen cursor instead of radio window corner')
-menuOptions[4].fn()
+local operatorButtons=win.marketViews
+check(operatorButtons[1].title=='Ver mercado' and operatorButtons[2].title=='Vender um item'
+    and operatorButtons[3].title=='Meus itens expirados',
+    'the operator screen shows the requested three action labels')
+check(operatorButtons[1].X==operatorButtons[3].X and operatorButtons[1].Y+operatorButtons[1].Height < operatorButtons[2].Y
+    and operatorButtons[3].Y+operatorButtons[3].Height < win.L.feed[2]+win.L.feed[4]-win.fontHeight,
+    'the operator actions stack beside the portrait above the balance')
+check(win.skinButton.Title=='Buscar por nome' and win.marketClearSearch.title=='Limpar busca',
+    'the original Menu and Boletim keys now display search and clear')
+local originalR=win.R
+function win:R(rect)
+    return math.floor(rect[1]*0.4),math.floor(rect[2]*0.4),math.floor(rect[3]*0.4),math.floor(rect[4]*0.4)
+end
+Panel.layout(win)
+check(win.skinButton.Title=='Buscar' and win.skinButton.Tooltip=='Buscar por nome'
+    and win.marketClearSearch.title=='Limpar' and win.marketClearSearch.Tooltip=='Limpar busca',
+    'compact radio keys keep readable labels and provide the full action in their tooltips')
+check(operatorButtons[3].Height>=win.fontHeight and operatorButtons[3].title=='Expirados',
+    'the compact handheld layout fits all three operator buttons')
+win.R=originalR
+s.state='offline'
+Panel.layout(win)
+win.skinButton.onclick(win)
+check(win.skinChanged and not operatorButtons[1].Visible and not win.marketClearSearch.Enable,
+    'the disconnected radio keeps the skin control and hides operator navigation')
+s.state='connected'
+Panel.layout(win)
+check(not win.marketClearSearch.Enable,'clear search is disabled until there is a filter')
+for index,mode in ipairs({'market','inventory','expired'}) do
+    time=time+500
+    operatorButtons[index].onclick(win)
+    check(s.pending.args.mode==mode and s.pending.args.page==1,'operator button opens the first '..mode..' page')
+    check(not operatorButtons[1].Enable,'operator navigation is disabled while awaiting a page')
+    Client.receive({onlineId=7,token=s.pending.token,ok=true,kind='page',mode=mode,page=1,pages=2,rows={row}})
+end
+win.skinButton.onclick(win)
+check(win.marketModal==modal,'Buscar por nome opens the filter directly')
+modal.value='aXe'
+time=time+500
+modal.callback(win,{internal='OK',parent=modal})
+check(s.pending.args.query=='aXe' and s.pending.args.page==1 and s.pending.args.mode=='expired',
+    'name search requests the first filtered page of the current view')
+Client.receive({onlineId=7,token=s.pending.token,ok=true,kind='page',mode='expired',query='aXe',page=1,pages=2,rows={row}})
+time=time+500
+check(win.marketClearSearch.Enable,'a nonempty query enables Limpar busca')
+win.marketClearSearch.onclick(win)
+check(s.pending.args.query=='' and s.pending.args.page==1 and s.pending.args.mode=='expired',
+    'Limpar busca returns to the unfiltered first page of the current view')
+Client.receive({onlineId=7,token=s.pending.token,ok=true,kind='page',mode='expired',query='',page=1,pages=2,rows={row}})
+check(not win.marketClearSearch.Enable,'clear search disables after an unfiltered page arrives')
+time=time+500
+win.skinButton.onclick(win)
 modal.value='aXe'
 modal.callback(win,{internal='OK',parent=modal})
-check(s.pending.args.query=='aXe' and s.pending.args.page==1,'name search requests first filtered server page')
 Client.receive({onlineId=7,token=s.pending.token,ok=true,kind='page',mode='expired',query='aXe',page=1,pages=2,rows={row}})
 time=time+500; Client.page(s,'expired',2)
 check(s.pending.args.query=='aXe','filter preserved across page navigation')
@@ -215,13 +422,33 @@ Client.receive({onlineId=7,token=s.pending.token,ok=true,kind='page',mode='expir
 check(not s.pending and #s.rows==0,'recovered item disappears from expired list')
 for i=1,30 do s.dialogue:record(i%2==0 and 'operator' or 'player','long message '..i..string.rep(' cargo',20)) end
 check(#s.dialogue.history>12 and #win.marketChat.items>30,'transcript preserves all session exchanges and wraps long lines')
-check(win.marketChat.scroll<0,'transcript follows latest messages')
+check(win.marketChat.scroll==win.marketChat:getHeight()-win.marketChat:getScrollHeight(),
+    'transcript follows the newest line at the bottom of the narrow strip')
+check(win.marketChat:getScrollHeight()==#win.marketChat.items*win.marketChat.itemheight,
+    'rebuilding the transcript does not accumulate stale scroll height')
 win.marketChat.scroll=0
 s.dialogue:record('drone','CARGA-12345')
 check(win.marketChat.scroll==0,'reading older messages preserves scroll position')
 local oldCount=#win.marketChat.items
 Panel.layout(win)
 check(#win.marketChat.items==oldCount,'layout rewrap keeps complete transcript')
+win.marketChat.width=88
+Panel.chat(win)
+local firstNewLine=#win.marketChat.items+1
+s.dialogue:record('operator','carga  Árvore CARGA-12345','Ops')
+local items=win.marketChat.items
+check(#items==firstNewLine+2 and items[firstNewLine].text=='Ops: carga'
+    and items[firstNewLine+1].text=='Árvore' and items[firstNewLine+2].text=='CARGA-12345',
+    'normal words, accents and cargo codes wrap intact at whitespace')
+firstNewLine=#items+1
+local longWord=string.rep('á',11)
+s.dialogue:record('operator',longWord..' fim','Ops')
+items=win.marketChat.items
+check(#items==firstNewLine+3 and items[firstNewLine].text=='Ops:'
+    and items[firstNewLine+1].text==string.rep('á',5)
+    and items[firstNewLine+2].text==string.rep('á',5)
+    and items[firstNewLine+3].text=='á fim',
+    'oversized tokens split only at complete UTF-8 characters and retain subsequent words')
 Client.close(s)
 check(not Client.sessions[0] and packets[#packets].command=='MarketHangup','closing releases dialogue and channel')
 print('Passed '..checks..' market client handshake, coded dialogue, rate limiting, retry, portrait and UI checks.')

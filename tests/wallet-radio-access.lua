@@ -37,7 +37,10 @@ local function player(index)
 end
 local function radio(kind,sq,container)
     local r={kind=kind or "IsoWaveSignal",square=sq,container=container,index=0}
-    function r:getDeviceData() return {getIsTwoWay=function() return true end} end
+    function r:getDeviceData()
+        return {getIsTwoWay=function() return true end,getIsTurnedOn=function() return false end,
+            getHasBattery=function() return false end}
+    end
     function r:getFullType() return "Base.WalkieTalkie1" end
     function r:getContainer() return self.container end
     function r:getWorldItem() return self.world end
@@ -97,7 +100,7 @@ local function reset()
 end
 local p=reset()
 local carried=radio("Radio",nil,p.inventory)
-check(Controller.open(p,carried)~=nil and #walks==0 and requests==1,"carried radio opens without walking")
+check(Controller.open(p,carried)~=nil and #walks==0 and requests==1,"carried radio opens and requests the balance without power or walking")
 p=reset()
 local bag={getOutermostContainer=function() return p.inventory end}
 check(Controller.open(p,radio("Radio",nil,bag))~=nil and #walks==0,"radio inside carried bag counts as carrying")
@@ -105,7 +108,7 @@ p=reset()
 local peer=player(1)
 check(Controller.open(p,radio("Radio",nil,peer.inventory))==nil and #walks==0,"another player's radio is inaccessible")
 p=reset()
-check(Controller.open(p,radio(nil,square(1,0)))~=nil and #walks==0,"adjacent reachable radio opens immediately")
+check(Controller.open(p,radio(nil,square(1,0)))~=nil and #walks==0,"adjacent reachable radio opens immediately while off")
 p=reset(); local target=radio(nil,square(10,0))
 check(Controller.open(p,target)==nil and requests==0 and #walks==1,"far radio queues native walk and defers API/UI")
 local action=walks[1]
