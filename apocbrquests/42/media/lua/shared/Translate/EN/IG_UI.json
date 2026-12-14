@@ -1,4 +1,9 @@
 {
+    "IGUI_ApocBRQuests_MeetCarlos_Title": "Meet Carlos",
+    "IGUI_ApocBRQuests_MeetCarlos_Description": "Find Carlos Oliveira at the Scenic Mila car dealership in Louisville. The survivors there might be able to help you find a car.",
+    "IGUI_ApocBRQuests_ReadClue": "Read quest clue",
+    "IGUI_ApocBRQuests_ReturnToCarlos_Title": "Return to Carlos",
+    "IGUI_ApocBRQuests_ReturnToCarlos_Description": "Talk to Carlos Oliveira to collect your reward.",
     "IGUI_ApocBRQuests_Category_Workshop": "Workshop",
     "IGUI_ApocBRQuests_EngineParts_Title": "Spare Engine Parts",
     "IGUI_ApocBRQuests_EngineParts_Description": "Find 10 spare engine parts and have them in your inventory when you claim the reward."

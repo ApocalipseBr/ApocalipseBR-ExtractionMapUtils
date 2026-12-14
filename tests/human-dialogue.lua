@@ -17,7 +17,7 @@ local function event()
     return e
 end
 Events = { OnClientCommand = event(), OnTick = event(), OnServerCommand = event(),
-    OnPreFillWorldObjectContextMenu = event(), OnApocBRHumanDialogueClosed = event(),
+    OnInitGlobalModData = event(), OnPreFillWorldObjectContextMenu = event(), OnApocBRHumanDialogueClosed = event(),
     OnApocBRHumanRosterChanged = event(), OnCreatePlayer = event(), OnGameStart = event() }
 local server, now, sent, playerX = true, 10000, {}, 101
 function isServer() return server end
@@ -151,6 +151,7 @@ function ApocHumanDialogPanel:new(p, name, options, greeting, select, close)
     function panel:setNode(options, texts, fallback) self.options, self.nodeTexts = options, texts end
     function panel:setResolvedNode(options, text) self.options, self.nodeText = options, text end
     function panel:setResponse(text) self.message = text end
+    function panel:setQuestRewards(rewards) self.questRewards = rewards end
     return panel
 end
 for _, module in ipairs({ "ApocExtractionMapUtils_HumanDialogPanel", "Vehicles/TimedActions/ISPathFindAction",
@@ -168,9 +169,36 @@ local context = { options = {} }
 function context:addOption(label, target, callback, ...) local o = { label = label, target = target, callback = callback, args = { ... } }; self.options[#self.options + 1] = o; return o end
 function context:addSubMenu(option, submenu) option.submenu = submenu end
 ISContextMenu = { getNew = function() return setmetatable({ options = {} }, { __index = context }) end }
+local rosterJobs, clientBudget = {}, nil
+package.loaded.ApocalipseBR_BPLib_Jobs = {
+    setTickBudget = function(ms) clientBudget = ms end,
+    forMod = function(owner)
+        check(owner == "ApocalipseBR-ExtractionMapUtils", "NPC work uses the Extraction lane")
+        return { start = function(step) rosterJobs[#rosterJobs + 1] = step; return {} end }
+    end,
+}
+local function runRosterFrame(units)
+    if #rosterJobs == 0 then return end
+    local function overBudget()
+        units = units - 1
+        return units < 0
+    end
+    if rosterJobs[1](nil, overBudget) then table.remove(rosterJobs, 1) end
+end
+local function drainRosterJobs()
+    for _ = 1, 1024 do
+        if #rosterJobs == 0 then return end
+        runRosterFrame(16)
+    end
+    error("roster jobs did not finish")
+end
 local clientFile = "ApocalipseBR-ExtractionMapUtils/common/media/lua/client/ApocExtractionMapUtils_HumanDialogsClient.lua"
 dofile(clientFile); dofile(clientFile)
 check(#Events.OnServerCommand.callbacks == 1, "client hooks install once")
+check(clientBudget == 2, "NPC work configures a 2 ms client budget")
+clientBudget = nil
+Events.OnInitGlobalModData.fire()
+check(clientBudget == 2, "world initialization reapplies the client budget")
 local C = D.client
 dofile("ApocalipseBR-ExtractionMapUtils/common/media/lua/client/ApocExtractionMapUtils_Login.lua")
 check(logged("[client] loaded"), "client Lua reports loading when debug is enabled")
@@ -196,11 +224,22 @@ Events.OnPreFillWorldObjectContextMenu.fire(0, context, {}, false)
 check(logged("reason=no_clicked_player"), "empty character picking is diagnosed")
 Events.OnPreFillWorldObjectContextMenu.fire(0, context, { npc }, false)
 check(logged("reason=target_not_in_roster"), "NPC picked before discovery is diagnosed")
-local function reply(name, args) args.recipient = args.recipient or 3; Events.OnServerCommand.fire(D.MODULE, "Human" .. name, args) end
+local function deliver(name, args)
+    args.recipient = args.recipient or 3
+    Events.OnServerCommand.fire(D.MODULE, "Human" .. name, args)
+end
+local function reply(name, args)
+    deliver(name, args)
+    drainRosterJobs()
+end
 actor.options = { { id = "hello", textKey = "hello-label" }, { id = "help", textKey = "help-label" } }
 reply("List", { actors = { actor }, recipient = 99 })
 check(C.roster[0] == nil, "ignore another split-screen recipient")
-reply("List", { actors = { actor }, revision = 1 })
+deliver("List", { actors = { actor }, revision = 1 })
+check(C.roster[0] == nil, "receiving a roster does not publish it in the packet callback")
+runRosterFrame(1)
+check(C.roster[0] == nil, "budget exhaustion leaves the roster unpublished")
+drainRosterJobs()
 check(C.listPendingAt[0] == nil and logged("roster_actor") and logged("roster_updated"), "matching roster response clears pending poll")
 local idleRequests = #sent
 for i = 1, 10 do now = now + 60000; Events.OnTick.fire() end
@@ -309,7 +348,36 @@ reply("Opened",{id=1024,token=21,contentFrame=W.pack({{id=1024,dialogue=resolved
 check(state.panel.nodeText.title=="Servidor" and state.panel.options[1].title=="Perguntar","resolved server node and labels bypass client localization")
 reply("Selected",{id=1024,token=21,sequence=1,response="Resposta PTBR",contentFrame=W.pack({{id=1024,dialogue=resolved}},1)[1]})
 check(state.panel.message=="Resposta PTBR","resolved response bypasses client translation")
+local rewardMission = { id = "apocbrquests_return_to_carlos" }
+local submitKey, pickerClosed
+TM42 = {
+    getMissionById = function(id) if id == rewardMission.id then return rewardMission end end,
+    openMissionReward = function(mission, pending, submit)
+        check(mission == rewardMission and not pending, "dialogue opens the ordinary picker for the offered mission")
+        submitKey = submit
+        local picker = { closeBox = function() pickerClosed = true end }
+        TM42_RewardChoice = { instance = picker }
+        return picker
+    end
+}
+reply("QuestRewards", { id = 1024, token = 20, rewards = { { missionID = rewardMission.id } } })
+check(not state.panel.questRewards, "a stale reward offer cannot affect a new dialog")
+reply("QuestRewards", { id = 1024, token = 21, rewards = { { missionID = rewardMission.id } } })
+check(state.panel.questRewards[1].title == "IGUI_ApocExtractionMapUtils_DialogClaimQuestReward",
+    "server offer is rendered through the local dialogue reward action")
+state.panel.questRewards[1].onSelect()
+submitKey(rewardMission.id, "ApocBRCarKeys.SpawnKey_SmallCar")
+check(sent[#sent].command == "HumanQuestClaim" and sent[#sent].data.token == 21
+    and sent[#sent].data.missionID == rewardMission.id and sent[#sent].data.rewardChoice == "ApocBRCarKeys.SpawnKey_SmallCar",
+    "picker sends its selection with the current NPC session")
+reply("QuestRewards", { id = 1024, token = 21, rewards = {} })
+check(#state.panel.questRewards == 0, "server removes the consumed reward offer")
 C.close(player)
+check(pickerClosed, "closing the dialogue dismisses its picker")
+local afterQuestClose = #sent
+submitKey(rewardMission.id, "ApocBRCarKeys.SpawnKey_SmallCar")
+check(#sent == afterQuestClose, "closed conversations cannot submit through an old picker")
+TM42, TM42_RewardChoice = nil, nil
 beforeRespawn=#sent
 -- Actual client cache/session handling across death and a fresh native actor.
 ptActor.incarnation="old-life"
@@ -342,8 +410,24 @@ reply("List",{protocol=2,revision=10,part=1,parts=2,records={{kind="actor",actor
 local beforeRepair=#sent;now=now+10001;Events.OnTick.fire()
 check(C.incomingRoster[0]==nil and #sent==beforeRepair+1 and sent[#sent].command=="HumanList","incomplete multipart roster expires and requests bounded repair")
 check(C.byKey[0].guide.id==2048,"partial roster never replaces the complete live view")
+local beforeMultipart = C.roster[0]
+deliver("List", { protocol = 2, revision = 11, part = 2, parts = 2, records = {
+    { kind = "choice", actorId = 2048, option = { id = "hello" } },
+} })
+deliver("List", { protocol = 2, revision = 11, part = 1, parts = 2, records = {
+    { kind = "actor", actor = { id = 2048, key = "guide", incarnation = "third-life" } },
+} })
+runRosterFrame(1)
+check(C.roster[0] == beforeMultipart, "multipart work preserves the last complete roster at a checkpoint")
+drainRosterJobs()
+check(C.revisions[0] == 11 and C.byKey[0].guide.options[1].id == "hello",
+    "out-of-order frames assemble and publish a complete revision")
+deliver("List", { actors = {}, revision = 12 })
+runRosterFrame(1)
 beforeRespawn=#sent
 player = setmetatable({}, { __index = player })
+drainRosterJobs()
+check(C.revisions[0] == 11, "queued roster cannot commit for a replacement player with the same online ID")
 Events.OnCreatePlayer.fire(0,player)
 Events.OnTick.fire()
 check(#sent == beforeRespawn + 1 and sent[#sent].command == "HumanList" and C.roster[0] == nil,

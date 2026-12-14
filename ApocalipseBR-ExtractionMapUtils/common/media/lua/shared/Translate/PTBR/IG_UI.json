@@ -1,4 +1,6 @@
 {
+    "IGUI_ApocExtractionMapUtils_DialogClaimQuestReward": "Resgatar recompensa da missão",
+    "IGUI_ApocExtractionMapUtils_DialogClaimNamedQuestReward": "Resgatar recompensa: %1",
     "IGUI_ApocExtractionMapUtils_GuideHello": "Olá!",
     "IGUI_ApocExtractionMapUtils_EventCountdown": "A próxima operação, %1, começa em %2.",
     "IGUI_ApocExtractionMapUtils_EventRemaining": "A operação %1 está ativa. Tempo restante estimado: %2.",

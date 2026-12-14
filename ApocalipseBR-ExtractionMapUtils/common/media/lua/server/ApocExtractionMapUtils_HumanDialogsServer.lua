@@ -30,6 +30,49 @@ local function send(player, command, args)
         id = args.id, error = args.error, request = args.request, sequence = args.sequence })
     sendServerCommand(player, D.MODULE, "Human" .. command, args)
 end
+local function reject(player, args, reason)
+    D.log("server", "rejected", { player = player:getOnlineID(), id = args.id, reason = reason })
+    send(player, "Rejected", { request = args.request, id = args.id, token = args.token, error = reason,
+        message = serverText(reason == "busy" and "IGUI_ApocExtractionMapUtils_DialogBusy" or "IGUI_ApocExtractionMapUtils_DialogUnavailable") })
+end
+
+local function sendQuestRewards(player, session, opened)
+    if sessions[player] ~= session or not session.opened then return end
+    local api = TM42 and TM42.API
+    if not api or not api.npcQuestRewards then return end
+
+    local rewards = api.npcQuestRewards(player, session.key, opened)
+    local hadRewards = session.questRewards and #session.questRewards > 0
+    session.questRewards = rewards
+    if hadRewards or #rewards > 0 then
+        send(player, "QuestRewards", { id = session.id, token = session.token, rewards = rewards })
+    end
+end
+
+local function claimQuestReward(player, args, now)
+    local session = sessions[player]
+    local api = TM42 and TM42.API
+    if not api or not api.claimNpcQuestReward or not session or not session.opened
+        or session.token ~= args.token or session.id ~= args.id
+        or type(args.missionID) ~= "string" or (args.rewardChoice ~= nil and type(args.rewardChoice) ~= "string")
+        or now < (session.nextQuestClaim or 0) then return end
+
+    for _, reward in ipairs(session.questRewards or {}) do
+        if reward.missionID == args.missionID then
+            session.nextQuestClaim = now + 250
+            if not ApocBRHumanAPI.arrive(player, session.id, session.token) then
+                reject(player, args, "unavailable")
+                ApocBRHumanAPI.finish(player, session.id, session.token)
+                return
+            end
+            api.claimNpcQuestReward(player, session.key, reward.missionID, args.rewardChoice, function()
+                sendQuestRewards(player, session)
+            end)
+            sendQuestRewards(player, session)
+            return
+        end
+    end
+end
 local function publicOptions(definition, node, flags)
     local result = {}
     for _, option in ipairs(G.options(definition, node, flags)) do
@@ -149,11 +192,6 @@ local function sendRoster(subscriber, actors)
     subscriber.pending = false
     return true
 end
-local function reject(player, args, reason)
-    D.log("server", "rejected", { player = player:getOnlineID(), id = args.id, reason = reason })
-    send(player, "Rejected", { request = args.request, id = args.id, token = args.token, error = reason,
-        message = serverText(reason == "busy" and "IGUI_ApocExtractionMapUtils_DialogBusy" or "IGUI_ApocExtractionMapUtils_DialogUnavailable") })
-end
 local function sendResolved(player, command, data, graph)
     local ok, frames = pcall(W.pack, { { id = data.id, dialogue = graph } }, data.sequence or 0)
     if not ok then return false end
@@ -192,6 +230,7 @@ local function engineCommand(command, player, args)
         end
         session.opened = true
         D.emit("opened", player, { key = session.key, id = args.id, token = args.token })
+        sendQuestRewards(player, session, true)
         args.option, args.sequence = session.selected, 1
         args.node, args.dialogueRevision = view.entryNode, view.revision
         command = "HumanSelect"
@@ -272,6 +311,10 @@ local function onCommand(module, command, player, args)
     if not integer(args.id) then
         D.log("server", "request_ignored", { command = command, reason = "invalid_id" }); return
     end
+    if command == "HumanQuestClaim" then
+        claimQuestReward(player, args, now)
+        return
+    end
     if database or sessions[player] and sessions[player].engine then
         if not ApocBRHumanAPI.dialogueBegin or not ApocBRHumanAPI.dialogueSelect then reject(player, args, "unavailable"); return end
         engineCommand(command, player, args); return
@@ -320,6 +363,7 @@ local function onCommand(module, command, player, args)
             dialogue = G.public(session.definition, session.node, session.flags), node = session.node,
             greetingText = session.definition.greetingKey and serverText(session.definition.greetingKey) }, session.definition, session.node, session.flags)
         D.emit("opened", player, { key = session.key, id = args.id, token = args.token })
+        sendQuestRewards(player, session, true)
         -- The option chosen in the right-click menu runs only after reaching the NPC.
         args.option, args.sequence = session.selected, 1
         args.node, args.dialogueRevision = session.node, session.definition.revision

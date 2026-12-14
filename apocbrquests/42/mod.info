@@ -1,7 +1,7 @@
 name=ApocBR Quests
 id=apocbrquests
 description=Quests adicionais para The Mission.
-require=TheMission42
+require=TheMission42,apocalipsebrcarros
 versionMin=42.22.2
 poster=poster.png
 icon=icon.png

@@ -1,5 +1,4 @@
-if globalTsarZones then
-    globalTsarZones["aquazones"] = {  
+return {
        -- лодка западнее x - 4 лодка восточнее x + 3 
        -- лодка севернее у - 4 лодка южнее у + 3
       
@@ -159,5 +158,4 @@ if globalTsarZones then
      -- shipwreckland: average 24 trailers
       -- { name = "shipwreckland", type = "ParkingStall", x = 4025, y = 5825, z = 1, width = 15, height = 15 },
        
-    }
-end
+}

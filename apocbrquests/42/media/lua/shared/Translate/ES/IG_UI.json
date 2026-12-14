@@ -1,4 +1,9 @@
 {
+    "IGUI_ApocBRQuests_MeetCarlos_Title": "Encuentra a Carlos",
+    "IGUI_ApocBRQuests_MeetCarlos_Description": "Busca a Carlos Oliveira en el concesionario Scenic Mila de Louisville. Los supervivientes de allí quizá puedan ayudarte a encontrar un coche.",
+    "IGUI_ApocBRQuests_ReadClue": "Leer pista de misión",
+    "IGUI_ApocBRQuests_ReturnToCarlos_Title": "Vuelve a hablar con Carlos",
+    "IGUI_ApocBRQuests_ReturnToCarlos_Description": "Habla con Carlos Oliveira para cobrar tu recompensa.",
     "IGUI_ApocBRQuests_Category_Workshop": "Taller",
     "IGUI_ApocBRQuests_EngineParts_Title": "Piezas de motor",
     "IGUI_ApocBRQuests_EngineParts_Description": "Encuentra 10 piezas de motor y tenlas en tu inventario al reclamar la recompensa."

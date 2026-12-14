@@ -16,7 +16,8 @@ local VALID_TYPES = {
     gather = true,
     survive = true,
     refill = true,
-    reach = true
+    reach = true,
+    talk = true
 }
 
 local function copyValue(value)
@@ -106,6 +107,8 @@ local function copyMissionData(mission)
         targetY = mission.targetY,
         targetZ = mission.targetZ,
         targetRadius = mission.targetRadius,
+        npcID = mission.npcID,
+        npcName = mission.npcName,
         ambushCount = mission.ambushCount,
         ambushDelay = mission.ambushDelay,
         ambushRadius = mission.ambushRadius,
@@ -121,9 +124,12 @@ local function copyMissionData(mission)
         sequenceStep = mission.sequenceStep,
         trailKind = mission.trailKind,
         hidden = mission.hidden,
+        discoverOnPrerequisite = mission.discoverOnPrerequisite,
         story = mission.story,
         storyImage = mission.storyImage,
         rewards = copyValue(mission.rewards or {}),
+        chooseItemReward = mission.chooseItemReward == true or nil,
+        rewardRevision = mission.rewardRevision,
         coins = math.max(0, math.floor(tonumber(mission.coins) or 0)),
         xpPerk = TM42.sanitizeXpPerkId(mission.xpPerk),
         xpAmount = TM42.sanitizeXpAmount(mission.xpAmount),
@@ -365,7 +371,7 @@ function Catalog.sanitizeMission(source, existingMission, generatedId)
     local rewardMode = TM42.isValidRewardMode(source.rewardMode) and source.rewardMode or nil
     local rewards, rewardError = sanitizeRewards(source.rewards)
     if not rewards then
-        if rewardError == "reward_required" and (coins > 0 or xpAmount > 0) then
+        if rewardError == "reward_required" and (missionType == "talk" or coins > 0 or xpAmount > 0) then
             rewards = {}
         else
             return nil, rewardError
@@ -385,6 +391,8 @@ function Catalog.sanitizeMission(source, existingMission, generatedId)
         storyImage = (boundedText(source.storyImage, 160) ~= "") and boundedText(source.storyImage, 160) or nil,
         sortOrder = math.floor(tonumber(source.sortOrder) or (existingMission and existingMission.sortOrder) or nextSortOrder()),
         rewards = rewards,
+        chooseItemReward = existingMission and existingMission.chooseItemReward == true or nil,
+        rewardRevision = existingMission and existingMission.rewardRevision or nil,
         coins = coins,
         xpPerk = xpPerk,
         xpAmount = xpAmount,
@@ -409,6 +417,9 @@ function Catalog.sanitizeMission(source, existingMission, generatedId)
             mission.hidden = source.hidden
         elseif existingMission and existingMission.sequenceID == sequenceID then
             mission.hidden = existingMission.hidden
+        end
+        if existingMission and existingMission.sequenceID == sequenceID then
+            mission.discoverOnPrerequisite = existingMission.discoverOnPrerequisite
         end
         local tier = math.floor(tonumber(source.sequenceTier) or 0)
         if tier >= 1 and tier <= 9 then
@@ -459,7 +470,16 @@ function Catalog.sanitizeMission(source, existingMission, generatedId)
         end
     end
 
-    if missionType == "reach" then
+    if missionType == "talk" then
+        local npcID = trim(source.npcID)
+        if not TM42.isValidMissionNpcID(npcID) then
+            return nil, "invalid_npc_id"
+        end
+        local npcName = boundedText(source.npcName, 100)
+        mission.npcID = npcID
+        mission.npcName = npcName ~= "" and npcName or nil
+        mission.targetCount = 1
+    elseif missionType == "reach" then
         local gx = tonumber(source.targetX)
         local gy = tonumber(source.targetY)
         if not gx or not gy or gx ~= gx or gy ~= gy or math.abs(gx) > 100000 or math.abs(gy) > 100000 then

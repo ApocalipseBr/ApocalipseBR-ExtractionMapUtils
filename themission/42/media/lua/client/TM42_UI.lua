@@ -2379,8 +2379,10 @@ function TM42_Window:updateAcceptButton()
 
         self.acceptButton:setX(PAD + secondaryWidth + PAD)
         self.acceptButton:setWidth(fullWidth - secondaryWidth - PAD)
-        self.acceptButton.title = upperText(getText(ready and "IGUI_TM42_Btn_Claim" or "IGUI_TM42_Btn_Running"))
-        self.acceptButton:setEnable(ready == true)
+        local talk = entry.mission.type == "talk"
+        local label = ready and (talk and "IGUI_TM42_Btn_ClaimAtNpc" or "IGUI_TM42_Btn_Claim") or "IGUI_TM42_Btn_Running"
+        self.acceptButton.title = upperText(getText(label))
+        self.acceptButton:setEnable(ready == true and not talk)
         styleButton(self.acceptButton, ready and "success" or "subtle")
         return
     end
@@ -2808,15 +2810,11 @@ function TM42_Window.onAcceptPressed(target, button)
 
     if entry.active then
         local player, modData = getLocalMission()
-        if player and modData and TM42.isMissionReady(player, entry.mission, modData) then
+        if player and modData and entry.mission.type ~= "talk" and TM42.isMissionReady(player, entry.mission, modData) then
             local mission = entry.mission
             local pending = modData[TM42.Keys.pendingRewardClaims]
             local hasPending = type(pending) == "table" and pending[mission.id] == true
-            if not hasPending and #TM42.getRewardPlan(mission).choices >= 2 then
-                TM42_RewardChoice.open(mission)
-            else
-                TM42.ClaimReward(mission.id)
-            end
+            TM42.openMissionReward(mission, hasPending)
         end
         target:refreshContent()
         return
@@ -2938,15 +2936,16 @@ function TM42_Window.open()
 end
 
 -- Abre a janela ja com a missao selecionada (usado pelo tracker e pelo toast).
-function TM42_Window.openToMission(missionID)
+function TM42_Window.openToMission(missionID, categoryId)
+    categoryId = categoryId or CAT_ACTIVE
     if not (TM42_Window.instance and TM42_Window.instance.javaObject) then
-        TM42_Window.currentCategoryId = CAT_ACTIVE
+        TM42_Window.currentCategoryId = categoryId
         TM42_Window.open()
     end
 
     local window = TM42_Window.instance
     if window and window.javaObject then
-        window:selectMission(missionID, CAT_ACTIVE)
+        window:selectMission(missionID, categoryId)
         window:bringToTop()
     end
 end
@@ -3039,7 +3038,11 @@ function TM42_DetailPanel:drawContent(x, y)
         drawGlyph(self, x, y + 1, lockSize, { letter = "?" }, 1, UIFont.Medium)
         local lockY = drawWrapped(self, UIFont.Medium, L("Story_Hidden_Title"), x + lockSize + 10, y, width - lockSize - 10, nil, COLORS.textDim, FONT_HGT_MEDIUM + 1)
         y = math.max(y + lockSize, lockY) + 14
-        local description = L(entry.undiscovered and "Discovery_Hidden_Body" or "Story_Hidden_Body")
+        local descriptionKey = "Story_Hidden_Body"
+        if entry.undiscovered then
+            descriptionKey = mission.discoverOnPrerequisite and "Prerequisite_Hidden_Body" or "Discovery_Hidden_Body"
+        end
+        local description = L(descriptionKey)
         return drawWrapped(self, UIFont.Small, description, x, y, width, nil, COLORS.textBody, FONT_HGT_SMALL + 3)
     end
 
@@ -3287,8 +3290,21 @@ function TM42_DetailPanel:drawContent(x, y)
         y = y + rowHeight + 6
     end
 
+    -- Separador entre blocos: "OU" quando o jogador escolhe, "E" quando recebe os dois.
+    local function drawSeparator(text)
+        local sepWidth = measureTextWidth(UIFont.Small, text)
+        local midY = y + math.floor(FONT_HGT_SMALL / 2)
+        local gap = 10
+        local lineLeft = math.floor((width - sepWidth) / 2) - gap
+        self:drawRect(x, midY, math.max(0, lineLeft), 1, 0.7, COLORS.textDim.r, COLORS.textDim.g, COLORS.textDim.b)
+        self:drawRect(x + width - math.max(0, lineLeft), midY, math.max(0, lineLeft), 1, 0.7, COLORS.textDim.r, COLORS.textDim.g, COLORS.textDim.b)
+        self:drawTextCentre(text, x + math.floor(width / 2), y, COLORS.textDim.r, COLORS.textDim.g, COLORS.textDim.b, 1, UIFont.Small)
+        y = y + FONT_HGT_SMALL + 8
+    end
+
     local function drawItemRows()
-        for _, reward in ipairs(rewards) do
+        for index, reward in ipairs(rewards) do
+            if mission.chooseItemReward and index > 1 then drawSeparator(L("Reward_Or")) end
             local countText = "x" .. tostring(reward.count)
             local countWidth = measureTextWidth(UIFont.Small, countText) + 10
             local nameX = x + iconSize + 10
@@ -3312,18 +3328,6 @@ function TM42_DetailPanel:drawContent(x, y)
             self:drawTextRight(countText, x + width, y + math.floor((rowHeight - FONT_HGT_SMALL) / 2), COLORS.textMain.r, COLORS.textMain.g, COLORS.textMain.b, 1, UIFont.Small)
             y = y + rowHeight + 6
         end
-    end
-
-    -- Separador entre blocos: "OU" quando o jogador escolhe, "E" quando recebe os dois.
-    local function drawSeparator(text)
-        local sepWidth = measureTextWidth(UIFont.Small, text)
-        local midY = y + math.floor(FONT_HGT_SMALL / 2)
-        local gap = 10
-        local lineLeft = math.floor((width - sepWidth) / 2) - gap
-        self:drawRect(x, midY, math.max(0, lineLeft), 1, 0.7, COLORS.textDim.r, COLORS.textDim.g, COLORS.textDim.b)
-        self:drawRect(x + width - math.max(0, lineLeft), midY, math.max(0, lineLeft), 1, 0.7, COLORS.textDim.r, COLORS.textDim.g, COLORS.textDim.b)
-        self:drawTextCentre(text, x + math.floor(width / 2), y, COLORS.textDim.r, COLORS.textDim.g, COLORS.textDim.b, 1, UIFont.Small)
-        y = y + FONT_HGT_SMALL + 8
     end
 
     local plan = TM42.getRewardPlan(mission)
@@ -3385,7 +3389,8 @@ local function buildPrizeParts(mission)
         for _, reward in ipairs(rows) do
             names[#names + 1] = reward.name .. " x" .. tostring(reward.count)
         end
-        parts[#parts + 1] = table.concat(names, ", ")
+        local delimiter = mission.chooseItemReward and (" " .. L("Trail_Or") .. " ") or ", "
+        parts[#parts + 1] = table.concat(names, delimiter)
         kinds[#kinds + 1] = "items"
     end
     if coins > 0 then
@@ -3971,9 +3976,9 @@ function TM42_MiniTracker.refresh()
 end
 
 -- ===========================================================================
--- Toast: aviso curto quando uma missao fica pronta para resgatar.
+-- Toast: aviso curto de descoberta ou de recompensa pronta para resgatar.
 -- ===========================================================================
-function TM42_Toast:new(mission)
+function TM42_Toast:new(mission, discovered)
     local width = S(340)
     local height = FONT_HGT_SMALL * 2 + 22
     local screenX, screenY, screenW = getPlayerScreenArea()
@@ -3984,8 +3989,15 @@ function TM42_Toast:new(mission)
     setmetatable(o, self)
     self.__index = self
     o.mission = mission
-    o.title = L("Toast_Title")
-    o.subtitle = L("Toast_Sub", TM42.getMissionTitle(mission))
+    local missionTitle = TM42.getMissionTitle(mission)
+    if discovered then
+        o.title = getText("IGUI_TM42_UI_Toast_Discovered")
+        o.subtitle = missionTitle
+        o.categoryId = "seq:" .. mission.sequenceID
+    else
+        o.title = L("Toast_Title")
+        o.subtitle = L("Toast_Sub", missionTitle)
+    end
     o.createdAt = nowMs()
     o.backgroundColor = { r = 0, g = 0, b = 0, a = 0 }
     o.borderColor = { r = 0, g = 0, b = 0, a = 0 }
@@ -4026,7 +4038,7 @@ function TM42_Toast:onMouseUp(x, y)
     self:removeFromUIManager()
     TM42_Toast.instance = nil
     if missionID then
-        TM42_Window.openToMission(missionID)
+        TM42_Window.openToMission(missionID, self.categoryId)
     end
     TM42_Toast.showNext()
     return true
@@ -4036,19 +4048,19 @@ function TM42_Toast.showNext()
     if TM42_Toast.instance or #TM42_Toast.queue == 0 then
         return
     end
-    local mission = table.remove(TM42_Toast.queue, 1)
-    local toast = TM42_Toast:new(mission)
+    local entry = table.remove(TM42_Toast.queue, 1)
+    local toast = TM42_Toast:new(entry.mission, entry.discovered)
     toast:initialise()
     toast:addToUIManager()
     toast:setAlwaysOnTop(true)
     TM42_Toast.instance = toast
 end
 
-function TM42_Toast.show(mission)
+function TM42_Toast.show(mission, discovered)
     if not mission then
         return
     end
-    TM42_Toast.queue[#TM42_Toast.queue + 1] = mission
+    TM42_Toast.queue[#TM42_Toast.queue + 1] = { mission = mission, discovered = discovered }
     TM42_Toast.showNext()
 end
 
@@ -4880,8 +4892,9 @@ end
 
 function TM42_RewardChoice:new(mission)
     local plan = TM42.getRewardPlan(mission)
-    local width = S(plan.choices and #plan.choices > 2 and 520 or 420)
-    local height = S(190)
+    local itemChoices = mission.chooseItemReward and TM42.getMissionRewards(mission) or nil
+    local width = S(#plan.choices > 2 and 520 or 420)
+    local height = itemChoices and (PAD * 3 + FONT_HGT_MEDIUM + S(42) * #itemChoices) or S(190)
     local screenWidth, screenHeight = getCore():getScreenWidth(), getCore():getScreenHeight()
     local o = ISPanel:new(math.floor((screenWidth - width) / 2), math.floor((screenHeight - height) / 2), width, height)
     setmetatable(o, self)
@@ -4890,29 +4903,43 @@ function TM42_RewardChoice:new(mission)
     o.borderColor = COLORS.windowBorder
     o.mission = mission
     o.plan = plan
+    o.itemChoices = itemChoices
     o.moveWithMouse = true
     return o
 end
 
 function TM42_RewardChoice:createChildren()
+    self.cancelButton = addButton(self, self.width - PAD - S(26), 4, S(22), S(22), "x", self, TM42_RewardChoice.onCancel, "subtle")
+    self.choiceButtons = {}
+    if self.itemChoices then
+        local y = PAD * 2 + FONT_HGT_MEDIUM
+        for index, reward in ipairs(self.itemChoices) do
+            local itemType = reward.type
+            local callback = function(box) box:choose(itemType) end
+            local text = TM42.getRewardDisplayName(reward)
+            if reward.count and reward.count > 1 then text = text .. " x" .. tostring(reward.count) end
+            self.choiceButtons[index] = addButton(self, PAD, y, self.width - PAD * 2, S(34), text, self, callback, "primary")
+            y = y + S(42)
+        end
+        return
+    end
     local choices = self.plan.choices
     local count = #choices
     local gap = PAD
     local buttonWidth = math.floor((self.width - PAD * 2 - gap * (count - 1)) / count)
     local buttonY = self.height - PAD - 34
-    self.choiceButtons = {}
     local styles = { items = "primary", coins = "success", xp = "primary" }
     for index, kind in ipairs(choices) do
         local callback = function(box) box:choose(kind) end
         self.choiceButtons[index] = addButton(self, PAD + (index - 1) * (buttonWidth + gap), buttonY, buttonWidth, 34,
             choiceButtonText(self.mission, kind, count), self, callback, styles[kind] or "primary")
     end
-    self.cancelButton = addButton(self, self.width - PAD - S(26), 4, S(22), S(22), "x", self, TM42_RewardChoice.onCancel, "subtle")
 end
 
 function TM42_RewardChoice:prerender()
     ISPanel.prerender(self)
     self:drawText(L("Choice_Title"), PAD, PAD, COLORS.textMain.r, COLORS.textMain.g, COLORS.textMain.b, 1, UIFont.Medium)
+    if self.itemChoices then return end
     local y = PAD + FONT_HGT_MEDIUM + 8
     local textWidth = self.width - PAD * 2
     -- O que o jogador recebe de qualquer jeito (fora da escolha).
@@ -4950,24 +4977,36 @@ end
 function TM42_RewardChoice:choose(kind)
     local missionID = self.mission.id
     self:closeBox()
-    TM42.ClaimReward(missionID, kind)
+    local submit = self.submit or TM42.ClaimReward
+    submit(missionID, kind)
 end
 
 function TM42_RewardChoice.onCancel(box)
     box:closeBox()
 end
 
-function TM42_RewardChoice.open(mission)
+function TM42_RewardChoice.open(mission, submit)
     if TM42_RewardChoice.instance then
         TM42_RewardChoice.instance:closeBox()
     end
     local box = TM42_RewardChoice:new(mission)
+    box.submit = submit
     box:initialise()
     box:instantiate()
     box:addToUIManager()
     box:setAlwaysOnTop(true)
     box:bringToTop()
     TM42_RewardChoice.instance = box
+    return box
+end
+
+function TM42.openMissionReward(mission, hasPending, submit)
+    local hasItemChoices = mission.chooseItemReward and #TM42.getMissionRewards(mission) > 0
+    if not hasPending and (hasItemChoices or #TM42.getRewardPlan(mission).choices >= 2) then
+        return TM42_RewardChoice.open(mission, submit)
+    end
+    local claim = submit or TM42.ClaimReward
+    claim(mission.id)
 end
 
 -- ===========================================================================

@@ -1,0 +1,21 @@
+module ApocBRQuests
+{
+    item WorkshopNote
+    {
+        DisplayCategory = Literature,
+        ItemType = base:normal,
+        Weight = 0.01,
+        Icon = Paper,
+        WorldStaticModel = SheetOfPaper,
+        Tooltip = Tooltip_ApocBRQuests_WorkshopNote,
+    }
+
+    item WorkshopTag
+    {
+        DisplayCategory = Accessory,
+        ItemType = base:normal,
+        Weight = 0.01,
+        Icon = Necklace_Dogtags,
+        WorldStaticModel = Necklace_Dogtags_Ground,
+    }
+}

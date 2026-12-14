@@ -8,8 +8,14 @@ local G = require "ApocExtractionMapUtils_HumanDialogueGraph"
 local W = require "ApocExtractionMapUtils_HumanDialogueWire"
 if D.clientLoaded then return end
 D.clientLoaded = true
+local Jobs = require "ApocalipseBR_BPLib_Jobs"
+local rosterJobs = Jobs.forMod("ApocalipseBR-ExtractionMapUtils")
+local function configureBudget() Jobs.setTickBudget(2) end
+configureBudget()
+Events.OnInitGlobalModData.Add(configureBudget)
+
 local C = { states = {}, roster = {}, byKey = {}, sequence = 0, requestedFor = {}, requestedID = {},
-    revisions = {}, listPendingAt = {}, listWarned = {}, incomingRoster = {},
+    revisions = {}, listPendingAt = {}, listWarned = {}, incomingRoster = {}, rosterEpoch = {},
     repairCounts = {}, nextRepairAt = {}, incomingAt = {} }
 D.client = C
 D.log("client", "loaded")
@@ -43,6 +49,9 @@ function C.close(player)
     if not state then return end
     D.log("client", "close", { player = player:getOnlineID(), id = state.id, opened = state.opened == true })
     C.states[index] = nil
+    if state.rewardPicker and TM42_RewardChoice and TM42_RewardChoice.instance == state.rewardPicker then
+        state.rewardPicker:closeBox()
+    end
     if state.panel then state.panel:removeFromUIManager() end
     if state.token then send(player, "Close", { id = state.id, token = state.token }) end
 end
@@ -135,6 +144,94 @@ function C.select(player, state, option)
     send(player, "Select", { id = state.id, token = state.token, option = option, sequence = state.sequence + 1,
         node = state.node, dialogueRevision = state.dialogueRevision })
 end
+
+local function updateQuestRewards(player, state)
+    if not state.panel or not TM42 or not TM42.openMissionReward then return end
+    local rewards = {}
+    for _, reward in ipairs(state.questRewards or {}) do
+        local mission = TM42.getMissionById(reward.missionID)
+        if mission then
+            local title = #state.questRewards == 1 and getText("IGUI_ApocExtractionMapUtils_DialogClaimQuestReward")
+                or getText("IGUI_ApocExtractionMapUtils_DialogClaimNamedQuestReward", TM42.getMissionTitle(mission))
+            rewards[#rewards + 1] = { title = title, onSelect = function()
+                if not valid(player, state) then return end
+                state.rewardPicker = TM42.openMissionReward(mission, reward.pending, function(missionID, rewardChoice)
+                    if valid(player, state) then
+                        send(player, "QuestClaim", {
+                            id = state.id, token = state.token, missionID = missionID, rewardChoice = rewardChoice
+                        })
+                    end
+                end)
+            end }
+        end
+    end
+    state.panel:setQuestRewards(rewards)
+end
+local function queueRoster(player, index, args)
+    local revision = args.revision or 0
+    if type(revision) ~= "number" then return end
+    local epoch = C.rosterEpoch[index]
+    local receive, actors, incomingAt
+    local roster, byKey, actorIndex = {}, {}, 1
+    -- The engine creates a new Lua table for each command. Keep the frame intact
+    -- in FIFO order so multipart data can exceed BPLib's small command-copy limit.
+    local ticket = rosterJobs.start(function(_, overBudget)
+        if getSpecificPlayer(index) ~= player or player:getOnlineID() ~= args.recipient
+            or C.rosterEpoch[index] ~= epoch then return true end
+        if not receive then
+            if C.revisions[index] and revision <= C.revisions[index] then
+                D.log("client", "reply_ignored", { reason = "stale_roster", revision = revision })
+                return true
+            end
+            local pending = C.incomingRoster[index]
+            if pending and pending.revision > revision then return true end
+            incomingAt = pending and pending.revision == revision and C.incomingAt[index] or getTimestampMs()
+            receive = W.receiveStep(pending, args)
+            -- Timeout processing must not discard a frame while its job owns it.
+            C.incomingRoster[index] = nil
+        end
+
+        for _ = 1, 16 do
+            if overBudget() then return false end
+            if not actors then
+                local done, pending, complete = receive()
+                if done and not complete then
+                    C.incomingRoster[index] = pending
+                    C.incomingAt[index] = pending and incomingAt or nil
+                    return true
+                end
+                actors = complete
+            else
+                local actor = actors[actorIndex]
+                if actor then
+                    roster[actor.id] = actor
+                    if actor.key then byKey[actor.key] = actor end
+                    D.log("client", "roster_actor", { id = actor.id, key = actor.key, name = actor.name,
+                        options = #(actor.options or {}) })
+                    actorIndex = actorIndex + 1
+                else
+                    C.roster[index], C.byKey[index], C.revisions[index] = roster, byKey, revision
+                    C.listPendingAt[index], C.listWarned[index] = nil, nil
+                    C.incomingAt[index], C.repairCounts[index] = nil, 0
+                    local active = C.states[index]
+                    local binding = active and (active.key and byKey[active.key] or roster[active.id])
+                    if active and not sameBinding(active, binding) then
+                        D.log("client", "binding_changed", { key = active.key, oldId = active.id, newId = binding and binding.id })
+                        C.close(player)
+                    end
+                    D.log("client", "roster_updated", { player = args.recipient, actors = #actors, revision = revision })
+                    return true
+                end
+            end
+        end
+        return false
+    end)
+    if not ticket then
+        C.listPendingAt[index] = C.listPendingAt[index] or getTimestampMs()
+        C.listWarned[index] = nil
+    end
+end
+
 local function onServerCommand(module, command, args)
     if module ~= D.MODULE or type(args) ~= "table" or type(command) ~= "string" then return end
     if command:sub(1, 5) ~= "Human" then return end
@@ -144,36 +241,7 @@ local function onServerCommand(module, command, args)
         local player = getSpecificPlayer(index)
         if player and args.recipient == player:getOnlineID() then
             if command == "HumanList" then
-                local revision = args.revision or 0
-                if C.revisions[index] and revision <= C.revisions[index] then
-                    D.log("client", "reply_ignored", { reason = "stale_roster", revision = revision }); return
-                end
-                if C.incomingRoster[index] and C.incomingRoster[index].revision > revision then return end
-                local actors
-                if not C.incomingRoster[index] or C.incomingRoster[index].revision ~= revision then C.incomingAt[index] = getTimestampMs() end
-                C.incomingRoster[index], actors = W.receive(C.incomingRoster[index], args)
-                if not actors then return end
-                local roster, byKey = {}, {}
-                for _, actor in ipairs(actors) do
-                    roster[actor.id] = actor
-                    if actor.key then byKey[actor.key] = actor end
-                    D.log("client", "roster_actor", { id = actor.id, key = actor.key, name = actor.name,
-                        options = #(actor.options or {}) })
-                end
-                C.roster[index] = roster
-                C.byKey[index] = byKey
-                local active = C.states[index]
-                local binding = active and (active.key and byKey[active.key] or roster[active.id])
-                if active and not sameBinding(active, binding) then
-                    D.log("client", "binding_changed", { key = active.key, oldId = active.id, newId = binding and binding.id })
-                    C.close(player)
-                end
-                C.revisions[index] = revision
-                C.listPendingAt[index] = nil
-                C.listWarned[index] = nil
-                C.incomingAt[index], C.repairCounts[index] = nil, 0
-                D.log("client", "roster_updated", { player = player:getOnlineID(), actors = #actors,
-                    revision = revision })
+                queueRoster(player, index, args)
                 return
             end
             local state = C.states[index]
@@ -225,7 +293,11 @@ local function onServerCommand(module, command, args)
                     if args.nodeTexts then state.panel:setNode(args.options, args.nodeTexts, args.fallbackLocale) end
                     if args.nodeText then state.panel:setResolvedNode(args.options, args.nodeText) end
                     if args.greetingText then state.panel:setResponse(args.greetingText) end
+                    if state.questRewards then updateQuestRewards(player, state) end
                     D.log("client", "panel_opened", { id = state.id, options = #(args.options or {}) })
+                elseif command == "HumanQuestRewards" then
+                    state.questRewards = args.rewards or {}
+                    updateQuestRewards(player, state)
                 elseif command == "HumanSelected" then
                     state.sequence, state.pending, state.nextChoice = args.sequence, false, getTimestampMs() + 600
                     state.deadline = getTimestampMs() + 65000
@@ -297,6 +369,7 @@ function C.requestRoster(player)
     if player:isDead() or player:getOnlineID() < 0 then return false end
     if C.requestedFor[index] == player and C.requestedID[index] == player:getOnlineID() then return false end
     if C.states[index] then C.close(player) end
+    C.rosterEpoch[index] = (C.rosterEpoch[index] or 0) + 1
     C.requestedFor[index], C.requestedID[index] = player, player:getOnlineID()
     C.roster[index], C.byKey[index], C.revisions[index], C.incomingRoster[index] = nil, nil, nil, nil
     C.incomingAt[index], C.repairCounts[index], C.nextRepairAt[index] = nil, 0, 0
@@ -318,7 +391,7 @@ Events.OnTick.Add(function()
                 D.log("client", "list_waiting", { player = player:getOnlineID(), elapsedMs = now - C.listPendingAt[index] })
                 C.resync(player, "reply_timeout")
             end
-            if C.incomingAt[index] and now - C.incomingAt[index] >= 10000 then
+            if C.incomingRoster[index] and C.incomingAt[index] and now - C.incomingAt[index] >= 10000 then
                 C.incomingRoster[index], C.incomingAt[index] = nil, nil
                 C.resync(player, "frame_timeout")
             end

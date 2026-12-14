@@ -15,7 +15,8 @@ Authoring.Types = {
     walk = true,
     gather = true,
     survive = true,
-    refill = true
+    refill = true,
+    talk = true
 }
 
 -- Copia dados sem reutilizar a mesma tabela original.
@@ -70,6 +71,7 @@ local function buildBase(missionType, data)
         sortOrder = data.sortOrder,
         sequenceID = firstValue(data.sequenceID, data.sequenceId, data.sequence, data.category),
         hidden = data.hidden,
+        discoverOnPrerequisite = data.discoverOnPrerequisite == true or nil,
         sequenceTier = firstValue(data.sequenceTier, data.tier),
         sequenceStep = data.sequenceStep,
         trailKind = data.trailKind,
@@ -83,6 +85,10 @@ local function buildBase(missionType, data)
             data.after
         ),
         rewards = copyRewards(data.rewards),
+        chooseItemReward = data.chooseItemReward == true or nil,
+        rewardRevision = data.rewardRevision,
+        xpPerk = data.xpPerk,
+        xpAmount = data.xpAmount,
         repeatable = data.repeatable == true
     }
 
@@ -158,6 +164,13 @@ function Authoring.reach(data)
     mission.ambushRadius = tonumber(data.ambushRadius)
     mission.ambushFailRadius = tonumber(data.ambushFailRadius)
     mission.ambushOutfit = data.ambushOutfit
+    return mission
+end
+
+function Authoring.talk(data)
+    local mission = buildBase("talk", data)
+    mission.npcID = data.npcID
+    mission.npcName = data.npcName
     return mission
 end
 

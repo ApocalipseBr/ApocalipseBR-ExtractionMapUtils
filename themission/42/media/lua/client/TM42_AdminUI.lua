@@ -68,7 +68,7 @@ local COLORS = {
     input = { r = 0.025, g = 0.026, b = 0.029, a = 1.00 }
 }
 
-local TYPE_IDS = { "kill", "walk", "gather", "survive", "refill", "reach" }
+local TYPE_IDS = { "kill", "walk", "gather", "survive", "refill", "reach", "talk" }
 
 local SEQUENCE_COLORS = {
     Agri = { r = 0.46, g = 0.72, b = 0.36, a = 1 },
@@ -715,6 +715,7 @@ local ERROR_KEYS = {
     invalid_prerequisite = "IGUI_TM42_Config_Error_Prerequisite",
     invalid_xp_perk = "IGUI_TM42_Config_Error_XpPerk",
     invalid_target = "IGUI_TM42_Config_Error_Target",
+    invalid_npc_id = "IGUI_TM42_Config_Error_NpcID",
     invalid_required_item = "IGUI_TM42_Config_Error_RequiredItem",
     storage_unavailable = "IGUI_TM42_Config_Error_Storage",
     catalog_full = "IGUI_TM42_Config_Error_CatalogFull",
@@ -2429,6 +2430,11 @@ function TM42_MissionEditorWindow:createChildren()
     self.distanceLabel = addLabel(self.body, fieldX, 0, getText("IGUI_TM42_Config_Field_Distance"), COLORS.text, UIFont.Small)
     self.distanceEntry = addTextEntry(self.body, fieldX, 0, fieldWidth, entryHeight, false)
 
+    self.npcIDLabel = addLabel(self.body, fieldX, 0, L("Field_NpcID"), COLORS.text, UIFont.Small)
+    self.npcIDEntry = addTextEntry(self.body, fieldX, 0, fieldWidth, entryHeight, false)
+    self.npcNameLabel = addLabel(self.body, fieldX, 0, L("Field_NpcName"), COLORS.text, UIFont.Small)
+    self.npcNameEntry = addTextEntry(self.body, fieldX, 0, fieldWidth, entryHeight, false)
+
     -- Campos do tipo "reach" (Ir ate um local).
     self.reachXLabel = addLabel(self.body, fieldX, 0, L("Field_ReachX"), COLORS.text, UIFont.Small)
     self.reachXEntry = addTextEntry(self.body, fieldX, 0, fieldWidth, entryHeight, false)
@@ -2912,6 +2918,9 @@ function TM42_MissionEditorWindow:layoutObjective(flow, typeId, withTypeField)
         if withTypeField then
             self:layoutAmbushFields(flow)
         end
+    elseif typeId == "talk" then
+        if withTypeField then beginRow(); put(self.typeLabel, self.typeCombo, 1, true); endRow() end
+        beginRow(); put(self.npcIDLabel, self.npcIDEntry, 1); put(self.npcNameLabel, self.npcNameEntry, 2); endRow()
     elseif typeId == "refill" then
         if withTypeField then beginRow(); put(self.typeLabel, self.typeCombo, 1, true); endRow() end
         beginRow(); put(self.killsLabel, self.killsEntry, 1); put(self.distanceLabel, self.distanceEntry, 2); endRow()
@@ -3239,7 +3248,7 @@ end
 -- Etapa onde cada erro de validacao aparece (para saltar direto ao campo com problema).
 local ERROR_STEPS = {
     invalid_type = 1, title_required = 1, description_required = 1,
-    invalid_target = 2, invalid_required_item = 2,
+    invalid_target = 2, invalid_required_item = 2, invalid_npc_id = 2,
     reward_required = 3, too_many_rewards = 3, invalid_reward_count = 3, invalid_reward_pool = 3,
     invalid_reward_item = 3, invalid_reward = 3, invalid_xp_perk = 3,
     invalid_prerequisite = 4,
@@ -3334,6 +3343,11 @@ function TM42_MissionEditorWindow:getObjectiveText()
     elseif typeId == "refill" then
         local k, d = wholeText(self.killsEntry), wholeText(self.distanceEntry)
         return (k and d) and L("Wiz_ObjRefill", k, d) or missing
+    elseif typeId == "talk" then
+        local npcID = self.npcIDEntry:getText()
+        if not TM42.isValidMissionNpcID(npcID) then return missing end
+        local npcName = self.npcNameEntry:getText()
+        return TM42.getMissionTargetText({ type = "talk", npcID = npcID, npcName = npcName ~= "" and npcName or nil })
     elseif typeId == "reach" then
         local x, y = wholeText(self.reachXEntry), wholeText(self.reachYEntry)
         if not x or not y then return missing end
@@ -3520,6 +3534,8 @@ function TM42_MissionEditorWindow:populateFields()
     self.reachYEntry:setText(definition.targetY ~= nil and tostring(definition.targetY) or "")
     self.reachZEntry:setText(tostring(definition.targetZ or 0))
     self.reachRadiusEntry:setText(tostring(definition.targetRadius or TM42.GotoRadiusDefault or 15))
+    self.npcIDEntry:setText(definition.npcID or "")
+    self.npcNameEntry:setText(definition.npcName or "")
     self.ambushCountEntry:setText(tostring(definition.ambushCount or 0))
     self.ambushDelayEntry:setText(tostring(definition.ambushDelay or TM42.AmbushDefaultDelay or 5))
     self.ambushRadiusEntry:setText(tostring(definition.ambushRadius or TM42.AmbushDefaultSpawnRadius or 4))
@@ -3686,6 +3702,8 @@ function TM42_MissionEditorWindow:buildMissionPayload()
         targetY = tonumber(self.reachYEntry:getText()),
         targetZ = tonumber(self.reachZEntry:getText()),
         targetRadius = tonumber(self.reachRadiusEntry:getText()),
+        npcID = self.npcIDEntry:getText(),
+        npcName = self.npcNameEntry:getText(),
         ambushCount = math.max(0, math.floor(tonumber(self.ambushCountEntry:getText()) or 0)),
         ambushDelay = math.max(0, math.floor(tonumber(self.ambushDelayEntry:getText()) or 0)),
         ambushRadius = math.max(1, math.floor(tonumber(self.ambushRadiusEntry:getText()) or 1)),
@@ -3825,6 +3843,7 @@ function TM42_MissionEditorWindow:rebuildJoypadFields()
         self.titleEntry, self.typeCombo, self.visibilityCombo, self.descriptionEntry, self.storyEntry, self.storyImageEntry,
         self.summaryEntry, self.targetEntry, self.killsEntry, self.distanceEntry,
         self.reachXEntry, self.reachYEntry, self.reachZEntry, self.reachRadiusEntry, self.reachHereButton,
+        self.npcIDEntry, self.npcNameEntry,
         self.globalToggle, self.globalKillsEntry, self.globalNeedsEntry, self.globalNeedsPick, self.globalDaysEntry,
         self.ambushToggle, self.ambushCountEntry, self.ambushDelayEntry, self.ambushRadiusEntry, self.ambushFailEntry, self.ambushOutfitEntry,
         self.itemEntry, self.itemPickButton, self.consumeCombo, self.rewardsEntry, self.rewardsPickButton, self.coinsEntry, self.xpPerkCombo, self.xpAmountEntry, self.rewardModeCombo, self.prerequisiteCombo,
@@ -3954,7 +3973,7 @@ function TM42.isAdminTextFocused()
     if editor then
         for _, entry in ipairs({
             editor.titleEntry, editor.descriptionEntry, editor.storyEntry, editor.storyImageEntry, editor.summaryEntry, editor.targetEntry,
-            editor.killsEntry, editor.distanceEntry, editor.reachXEntry, editor.reachYEntry, editor.reachZEntry, editor.reachRadiusEntry, editor.ambushCountEntry, editor.ambushDelayEntry, editor.ambushRadiusEntry, editor.ambushFailEntry, editor.ambushOutfitEntry, editor.itemEntry, editor.rewardsEntry, editor.coinsEntry, editor.xpAmountEntry, editor.letterEntry, editor.newSequenceEntry, editor.globalDaysEntry, editor.globalKillsEntry, editor.globalNeedsEntry
+            editor.npcIDEntry, editor.npcNameEntry, editor.killsEntry, editor.distanceEntry, editor.reachXEntry, editor.reachYEntry, editor.reachZEntry, editor.reachRadiusEntry, editor.ambushCountEntry, editor.ambushDelayEntry, editor.ambushRadiusEntry, editor.ambushFailEntry, editor.ambushOutfitEntry, editor.itemEntry, editor.rewardsEntry, editor.coinsEntry, editor.xpAmountEntry, editor.letterEntry, editor.newSequenceEntry, editor.globalDaysEntry, editor.globalKillsEntry, editor.globalNeedsEntry
         }) do
             if focused(entry) then
                 return true

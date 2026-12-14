@@ -51,23 +51,49 @@ function W.pack(actors, revision)
     end
     return result
 end
-function W.receive(pending, data)
-    if not data.part then return nil, data.actors or {} end
+-- One unit validates a record, assembles a record, or finalizes an actor.
+-- Keep unpublished data private until a whole multipart revision is complete.
+function W.receiveStep(pending, data)
+    if not data.part then
+        return function() return true, nil, data.actors or {} end
+    end
     if type(data.part) ~= "number" or type(data.parts) ~= "number" or data.part % 1 ~= 0 or data.parts % 1 ~= 0
         or type(data.revision) ~= "number" or type(data.records) ~= "table"
-        or data.parts < 1 or data.parts > W.MAX_PARTS or data.part < 1 or data.part > data.parts then return pending end
-    if pending and pending.revision > data.revision then return pending end
+        or data.parts < 1 or data.parts > W.MAX_PARTS or data.part < 1 or data.part > data.parts
+        or pending and (pending.revision > data.revision or pending.revision == data.revision
+            and (pending.parts ~= data.parts or pending.received[data.part])) then
+        return function() return true, pending end
+    end
     if not pending or pending.revision ~= data.revision then
         pending = { revision = data.revision, parts = data.parts, received = {}, count = 0, bytes = 0 }
     end
-    if pending.parts ~= data.parts or pending.received[data.part] then return pending end
-    local bytes = size(data.records)
-    if bytes > W.MAX_FRAME or pending.bytes + bytes > W.MAX_TOTAL then return nil end
-    pending.received[data.part], pending.count, pending.bytes = data.records, pending.count + 1, pending.bytes + bytes
-    if pending.count ~= pending.parts then return pending end
-    local actors, byId = {}, {}
-    for i = 1, pending.parts do
-        for _, record in ipairs(pending.received[i]) do
+
+    local sizeKey, bytes
+    bytes = 8
+    local recordIndex
+    local actors, byId, part, actorIndex
+    return function()
+        if not actors then
+            local key, record = next(data.records, sizeKey)
+            if key ~= nil then
+                sizeKey = key
+                bytes = bytes + size(key, 1) + size(record, 1)
+                if bytes > W.MAX_FRAME or pending.bytes + bytes > W.MAX_TOTAL then return true end
+                return false
+            end
+            pending.received[data.part], pending.count, pending.bytes = data.records, pending.count + 1, pending.bytes + bytes
+            if pending.count ~= pending.parts then return true, pending end
+            actors, byId, part, recordIndex, actorIndex = {}, {}, 1, 1, 1
+            return false
+        end
+
+        if part <= pending.parts then
+            local record = pending.received[part][recordIndex]
+            if not record then
+                part, recordIndex = part + 1, 1
+                return false
+            end
+            recordIndex = recordIndex + 1
             if record.kind == "actor" then
                 local actor = {}
                 for key, value in pairs(record.actor) do actor[key] = value end
@@ -75,22 +101,40 @@ function W.receive(pending, data)
                 actors[#actors + 1], byId[actor.id] = actor, actor
             else
                 local actor = byId[record.actorId]
-                if not actor then return nil end
+                if not actor then return true end
                 if record.kind == "graph" then
                     actor.dialogue = { schema = record.schema, id = record.id, revision = record.revision,
-                        entryNode = record.entryNode, rootNode = record.rootNode, fallbackLocale = record.fallbackLocale, locale = record.locale, labels = record.labels, nodes = {} }
+                        entryNode = record.entryNode, rootNode = record.rootNode, fallbackLocale = record.fallbackLocale,
+                        locale = record.locale, labels = record.labels, nodes = {} }
                 elseif record.kind == "node" then
+                    if not actor.dialogue then return true end
                     actor.dialogue.nodes[record.id] = { id = record.id, texts = record.texts, text = record.text, options = {} }
                 elseif record.kind == "choice" then
-                    local options = record.nodeId and actor.dialogue.nodes[record.nodeId].options or actor.options
+                    local node = record.nodeId and actor.dialogue and actor.dialogue.nodes[record.nodeId]
+                    if record.nodeId and not node then return true end
+                    local options = node and node.options or actor.options
                     options[#options + 1] = record.option
                 end
             end
+            return false
         end
+
+        local actor = actors[actorIndex]
+        if not actor then return true, nil, actors end
+        if actor.dialogue then
+            local entry = actor.dialogue.nodes[actor.dialogue.entryNode]
+            if not entry then return true end
+            actor.options = entry.options
+        end
+        actorIndex = actorIndex + 1
+        return false
     end
-    for _, actor in ipairs(actors) do
-        if actor.dialogue then actor.options = actor.dialogue.nodes[actor.dialogue.entryNode].options end
-    end
-    return nil, actors
+end
+
+function W.receive(pending, data)
+    local step = W.receiveStep(pending, data)
+    local done, nextPending, actors = step()
+    while not done do done, nextPending, actors = step() end
+    return nextPending, actors
 end
 return W

@@ -32,6 +32,11 @@ translated locally. This first version has a flat option list, not a branching
 quest or shop system.
 
 Opening the context menu alone does not reserve the NPC; choosing an option does.
+A validated conversation can also complete an active TheMission conversation
+objective and add a per-player reward button to the panel. The existing
+dialogue options continue to use the normal graph and selection protocol.
+See [ApocBR quest packs](apocbr-quest-packs.md) for the Carlos flow.
+
 The native `OnPreFillWorldObjectContextMenu` hook sees `fetchVars.clickedPlayer`
 after Java's `ISWorldObjectContextMenuLogic.fetch`. An explicit `IsoPlayer` in
 `worldobjects` takes precedence. Only IDs in the server's NPC roster qualify;
@@ -209,6 +214,19 @@ capped at 2048 characters per line. Bridge readiness logs on state changes;
 rosters are sent only on subscription and server-triggered changes. Turn debug
 logging off after collecting a reproduction.
 
+## Client roster receive budget
+
+Extraction requires `apocalipsebr_bplib`. The client queues `HumanList` frames
+in the Extraction lane under a shared 2 ms BPLib tick target, reapplied after
+global ModData initialization. Ordered multipart frames are measured and decoded
+by record. The client checks the deadline between records and roster entries
+and commits the complete roster and its indexes together. A queued job checks
+the local player object, online ID, and subscription generation before it can
+publish. Reconnect and world initialization clear BPLib's pending work.
+The client retains its existing bounded timeout recovery for incomplete or
+dropped roster frames. Active dialogue replies and server authorization use
+their existing handlers.
+
 ## Code and verification
 
 Core Lua files under `ApocalipseBR-ExtractionMapUtils/common/media/lua/`:
@@ -237,11 +255,14 @@ npm exec --yes --package=fengari-node-cli -- fengari tests/debug-logging.lua
 npm exec --yes --package=fengari-node-cli -- fengari tests/human-roster.lua
 ```
 
-The dialogue harness passes 68 assertions covering registration, authenticated
+The dialogue harness passes 97 assertions covering registration, authenticated
 routing, initial/follow-up reactions, invalid options/tokens, replay rejection,
 callback isolation, recipient filtering, context-menu probes, path/talk ordering,
 queue cancellation and panel close, default-off logging, roster wait diagnostics,
 bridge readiness, picking sources, silent menu probes and lifecycle tracing.
+It also covers the 2 ms setup, deferred publication, checkpoints, out-of-order
+multipart delivery, and discarding work for a replacement player. The graph
+and wire harness passes 45 assertions via `fengari tests/human-dialogue-graphs.lua`.
 Discovery tests model native empty-table-to-nil transport and reject malformed
 argument types and payload-free mutation commands. They verify no polling over
 ten idle minutes, empty/newer/stale pushes and one bootstrap per new character.

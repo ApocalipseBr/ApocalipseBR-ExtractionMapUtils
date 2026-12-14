@@ -58,6 +58,33 @@ reserve resources during preparation, perform side effects after the response,
 and release reservations when completion/framing fails. Arbitrary Lua mutations
 are not rolled back automatically. The existing `selected` hook is a notification.
 
+## Repeatable mission discovery
+
+Implemented for database-backed dialogues. Enable `TheMission42` and
+`apocbrquests`, including **Load Custom Missions**, for the engine-parts quest.
+Use `themission.unlock.<missionID>` as the server action ID. The server reads
+the mission ID from the published choice binding and calls
+`TM42.API.unlockMission(player, missionID)` after validating the player's
+selection. TheMission owns mission discovery, acceptance, progress and rewards.
+
+Set these values on a draft choice for the Workshop engine-parts quest and
+publish the revision.
+
+| Table | Field | Value |
+| --- | --- | --- |
+| `dialogue_choice_action` | `action_id` | `themission.unlock.apocbrquests_engine_parts` |
+| `dialogue_choice_action` | `response_prefix` | `quest.engine_parts` |
+
+Add localized `label_text` entries for `quest.engine_parts.success.1` and
+`quest.engine_parts.unavailable.1` before publishing. Leave the offer free of
+dialogue flags tied to previous discovery. The same choice can restore a
+missing discovery after reconnect or a failed save. An already discovered quest
+returns success and refreshes visibility silently. Only a newly recorded
+mission discovery sends a toast.
+
+See the [Carlos dialogue hotfix](../hotfixes/carlos-repeatable-quest-offer.md)
+for the migration and regression checks.
+
 ## Safehouse travel
 
 `ApocExtractionMapUtils_SafehouseTravel.lua` registers

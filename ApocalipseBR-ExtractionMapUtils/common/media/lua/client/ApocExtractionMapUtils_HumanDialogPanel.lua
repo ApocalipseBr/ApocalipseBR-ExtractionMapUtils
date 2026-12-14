@@ -13,6 +13,7 @@ function ApocHumanDialogPanel:new(player, name, options, greetingKey, onSelect, 
     o.player, o.npcName, o.options, o.greetingKey = player, name, options, greetingKey
     o.onSelect, o.onClose, o.moveWithMouse = onSelect, onClose, true
     o.labels = labels
+    o.questRewards = {}
     return o
 end
 function ApocHumanDialogPanel:createChildren()
@@ -36,16 +37,26 @@ function ApocHumanDialogPanel:rebuildOptions()
         self:removeChild(button)
     end
     self.buttons = {}
-    self:setHeight(190 + #self.options * 32)
-    for i, option in ipairs(self.options) do
-        local button = ISButton:new(14, 142 + (i - 1) * 32, self.width - 28, 26,
-            G.label(option, self.fallbackLocale), self, function() self.onSelect(option.id) end)
-        local text = option.title and option or G.text(option.texts, G.locale(), self.fallbackLocale)
-        if text.description and text.description ~= "" then button.tooltip = text.description end
+    self:setHeight(190 + (#self.options + #self.questRewards) * 32)
+    local function addOption(title, callback, description)
+        local button = ISButton:new(14, 142 + #self.buttons * 32, self.width - 28, 26, title, self, callback)
+        if description and description ~= "" then button.tooltip = description end
         button:initialise(); self:addChild(button)
+        if self.pending then button:setEnable(false) end
         self.buttons[#self.buttons + 1] = button
     end
+    for _, option in ipairs(self.options) do
+        local text = option.title and option or G.text(option.texts, G.locale(), self.fallbackLocale)
+        addOption(G.label(option, self.fallbackLocale), function() self.onSelect(option.id) end, text.description)
+    end
+    for _, reward in ipairs(self.questRewards) do
+        addOption(reward.title, reward.onSelect)
+    end
     if self.closeButton then self.closeButton:setY(self.height - 36) end
+end
+function ApocHumanDialogPanel:setQuestRewards(rewards)
+    self.questRewards = rewards
+    if self.buttons then self:rebuildOptions() end
 end
 function ApocHumanDialogPanel:removeFromUIManager()
     for _, button in ipairs(self.buttons or {}) do
@@ -78,5 +89,6 @@ function ApocHumanDialogPanel:setMessage(key)
     self.message:paginate()
 end
 function ApocHumanDialogPanel:setPending(pending)
+    self.pending = pending
     for _, button in ipairs(self.buttons) do button:setEnable(not pending) end
 end

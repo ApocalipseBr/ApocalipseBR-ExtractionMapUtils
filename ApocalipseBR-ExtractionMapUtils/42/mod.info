@@ -5,5 +5,5 @@ description=Event lobby utilities: military fence perimeter and RCON exit remova
 poster=poster.png
 icon=icon.png
 versionMin=42.13.0
-require=ApocalipseBrRCONextension
+require=ApocalipseBrRCONextension,apocalipsebr_bplib
 modversion=0.3.0

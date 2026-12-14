@@ -77,7 +77,7 @@ function TM42.getRewardPlan(mission)
     local itemCount = mission and TM42.getMissionRewards and #(TM42.getMissionRewards(mission) or {}) or 0
     local coins = math.max(0, math.floor(tonumber(mission and mission.coins) or 0))
     local xpPerk, xpAmount = TM42.getMissionXp(mission)
-    local mode = TM42.normalizeRewardMode(mission and mission.rewardMode)
+    local mode = mission and mission.chooseItemReward and "all" or TM42.normalizeRewardMode(mission and mission.rewardMode)
 
     local present = { items = itemCount > 0, coins = coins > 0, xp = xpAmount > 0 }
     local inGroup = {}

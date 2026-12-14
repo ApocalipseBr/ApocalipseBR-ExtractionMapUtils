@@ -116,6 +116,7 @@ local function copyMissionState(source)
             state[#state + 1] = {
                 missionID = tostring(snapshot.missionID),
                 progress = math.max(0, tonumber(snapshot.progress) or 0),
+                talkNpcID = TM42.isValidMissionNpcID(snapshot.talkNpcID) and snapshot.talkNpcID or nil,
                 startKills = tonumber(snapshot.startKills),
                 startHours = tonumber(snapshot.startHours),
                 lastX = tonumber(snapshot.lastX),
@@ -258,6 +259,7 @@ local function removeMissionFromState(state, missionID)
             filtered[#filtered + 1] = {
                 missionID = tostring(snapshot.missionID),
                 progress = math.max(0, tonumber(snapshot.progress) or 0),
+                talkNpcID = TM42.isValidMissionNpcID(snapshot.talkNpcID) and snapshot.talkNpcID or nil,
                 startKills = tonumber(snapshot.startKills),
                 startHours = tonumber(snapshot.startHours),
                 lastX = tonumber(snapshot.lastX),
@@ -344,6 +346,7 @@ local function sanitizeMissionState(player, playerModData, source, trustedState)
             local progress = savedProgress
             local killProgress = clampProgressToTarget(snapshot.killProgress, mission.targetKills or mission.targetCount)
             local distanceProgress = clampProgressToTarget(snapshot.distanceProgress or snapshot.progress, mission.targetDistance)
+            local talkNpcID
 
             if mission.type == "kill" then
                 local currentProgress = TM42.getMissionProgressValue(player, mission, playerModData)
@@ -366,6 +369,9 @@ local function sanitizeMissionState(player, playerModData, source, trustedState)
                     currentProgress = 0
                 end
                 progress = clampProgressToTarget(math.max(currentProgress, trackedProgress), mission.targetCount)
+            elseif mission.type == "talk" then
+                talkNpcID = trustedSnapshot and trustedSnapshot.talkNpcID == mission.npcID and mission.npcID or nil
+                progress = talkNpcID and 1 or 0
             elseif mission.type == "refill" then
                 local currentKills, _, currentDistance = TM42.getRefillMissionProgress(player, mission, playerModData)
                 local trackedKills = getTrackedMissionProgress(trustedState, mission, "killProgress")
@@ -383,6 +389,7 @@ local function sanitizeMissionState(player, playerModData, source, trustedState)
                 lastY = activeSnapshot.lastY,
                 eventKills = trustedSnapshot and (tonumber(trustedSnapshot.eventKills) or 0) or 0,
                 progress = progress,
+                talkNpcID = talkNpcID,
                 killProgress = killProgress,
                 distanceProgress = distanceProgress,
                 acceptedAt = acceptedAt
@@ -625,7 +632,7 @@ local function applyAuthoritativeHistory(playerModData, historyRecord)
 end
 
 -- Sincroniza, salva, aplica ou restaura estado entre cliente, servidor e modData.
-local function sendSyncData(player, historyRecord)
+local function sendSyncData(player, historyRecord, discoveredMissionID)
     historyRecord.syncRevision = math.max(0, tonumber(historyRecord.syncRevision) or 0) + 1
     sendServerCommand(player, TM42.Module, "SyncData", {
         syncRevision = historyRecord.syncRevision,
@@ -635,6 +642,7 @@ local function sendSyncData(player, historyRecord)
         state = historyRecord.state or {},
         pendingClaims = buildPendingClaimMap(historyRecord.claims),
         discoveries = historyRecord.discoveries or {},
+        discoveredMissionID = discoveredMissionID,
         wallet = math.max(0, math.floor(tonumber(historyRecord.wallet) or 0))
     })
 end
@@ -656,14 +664,18 @@ function TM42.API.unlockMission(player, missionID)
 
     local _, record = getHistoryRecord(getGlobalHistory(), player)
     local discoveries = record.discoveries or TM42.copyDiscoveries()
-    if discoveries.missions[mission.id] and discoveries.sequences[mission.sequenceID] then return true, false end
+    local alreadyDiscovered = discoveries.missions[mission.id] == true
+    local changed = not alreadyDiscovered or discoveries.sequences[mission.sequenceID] ~= true
+    if changed then
+        discoveries.missions[mission.id] = true
+        discoveries.sequences[mission.sequenceID] = true
+        record.discoveries = discoveries
+    end
 
-    discoveries.missions[mission.id] = true
-    discoveries.sequences[mission.sequenceID] = true
-    record.discoveries = discoveries
+    -- Reconcile a stale player or client snapshot, including on a repeated offer.
     TM42.getModData(player)[TM42.Keys.discoveries] = TM42.copyDiscoveries(discoveries)
-    sendSyncData(player, record)
-    return true, true
+    sendSyncData(player, record, not alreadyDiscovered and mission.id or nil)
+    return true, changed
 end
 
 -- Sincroniza, salva, aplica ou restaura estado entre cliente, servidor e modData.
@@ -707,6 +719,52 @@ local function restoreAuthoritativeMissionState(player, playerModData, historyRe
     -- The persisted server snapshot owns membership and progress.
     TM42.applyMissionState(player, playerModData, historyRecord.state)
     return TM42.hasAnyActiveMission(playerModData)
+end
+
+local onClientCommand
+
+local function completesOnTalk(mission, plan)
+    return mission.type == "talk" and #mission.rewards == 0 and #plan.order == 0
+end
+
+-- Called by a server-side dialogue adapter after native arrival validation.
+function TM42.API.npcQuestRewards(player, npcID, opened)
+    local rewards = {}
+    if not isServer() or not player or not TM42.isValidMissionNpcID(npcID)
+        or getPlayerByOnlineID(player:getOnlineID()) ~= player or player:isDead()
+        or not ensureMissionCatalogLoaded() or not ensureMissionSystemReady(false) then
+        return rewards
+    end
+
+    local _, record = getHistoryRecord(getGlobalHistory(), player)
+    local autoComplete = {}
+    local changed = false
+    for _, snapshot in ipairs(record.state) do
+        local mission = TM42.getMissionById(snapshot.missionID)
+        if mission and mission.type == "talk" and mission.npcID == npcID
+            and not record.completed[mission.id] then
+            if opened and snapshot.talkNpcID ~= npcID then
+                snapshot.progress, snapshot.talkNpcID = 1, npcID
+                changed = true
+            end
+            local pending = record.claims[mission.id] ~= nil
+            if pending or snapshot.talkNpcID == npcID then
+                if not pending and completesOnTalk(mission, TM42.getRewardPlan(mission)) then
+                    if opened then autoComplete[#autoComplete + 1] = mission.id end
+                else
+                    rewards[#rewards + 1] = { missionID = mission.id, pending = pending }
+                end
+            end
+        end
+    end
+    if changed then
+        restoreAuthoritativeMissionState(player, TM42.getModData(player), record)
+        sendSyncData(player, record)
+    end
+    for _, missionID in ipairs(autoComplete) do
+        onClientCommand(TM42.Module, "CompleteMission", player, { missionID = missionID }, npcID)
+    end
+    return rewards
 end
 
 -- Atualiza listas, cache, UI ou registro de missoes com os dados atuais.
@@ -1653,7 +1711,7 @@ local function finishPersonalReward(player, globalHistory, historyKey, historyRe
 end
 
 -- Callback: reage ao evento ou acao 'onClientCommand' dentro do fluxo do TheMission.
-local function onClientCommand(module, command, player, args)
+onClientCommand = function(module, command, player, args, npcID, onDeferredReward)
     if module ~= TM42.Module or not player then
         return
     end
@@ -1938,6 +1996,10 @@ local function onClientCommand(module, command, player, args)
     if not mission then
         return
     end
+    if mission.type == "talk" and npcID ~= mission.npcID then
+        sendMissionRejected(player, historyRecord, mission.id, "npc_required")
+        return
+    end
 
     restoreAuthoritativeMissionState(player, playerModData, historyRecord)
 
@@ -1999,7 +2061,11 @@ local function onClientCommand(module, command, player, args)
         return
     end
 
-    local resolvedRewards = rewardClaim and rewardClaim.rewards or TM42.resolveMissionRewards(mission)
+    local resolvedRewards = rewardClaim and rewardClaim.rewards or TM42.resolvePersonalMissionRewards(mission, args.rewardChoice)
+    if not resolvedRewards then
+        sendMissionRejected(player, historyRecord, mission.id, "invalid_reward_choice")
+        return
+    end
     local coinReward = rewardClaim and rewardClaim.payment and rewardClaim.payment.amount
         or math.max(0, math.floor(tonumber(mission.coins) or 0))
     local xpPerk, xpAmount = TM42.getMissionXp(mission)
@@ -2027,7 +2093,8 @@ local function onClientCommand(module, command, player, args)
     local giveItems = grant.items == true and #resolvedRewards > 0
     local giveCoins = grant.coins == true and coinReward > 0
     local giveXp = grant.xp == true and xpAmount > 0
-    if not giveItems and not giveCoins and not giveXp then
+    if not giveItems and not giveCoins and not giveXp
+        and (rewardClaim or not completesOnTalk(mission, plan)) then
         sendMissionRejected(player, historyRecord, mission.id, "no_valid_rewards")
         print("TM42: reward claim blocked because " .. tostring(mission.id) .. " has no valid rewards")
         return
@@ -2080,6 +2147,7 @@ local function onClientCommand(module, command, player, args)
         local currentClaim = liveRecord.claims[mission.id]
         if currentClaim and currentClaim.payment == paymentClaim.payment then
             finishPersonalReward(player, globalHistory, liveKey, liveRecord, mission, paidCoins, giveXp, xpPerk, xpAmount)
+            if onDeferredReward then onDeferredReward() end
         end
     end, function(reason)
         reportWalletRewardPending(player, key, reason)
@@ -2088,6 +2156,18 @@ local function onClientCommand(module, command, player, args)
     if currentRecord == historyRecord then
         sendSyncData(player, historyRecord)
     end
+end
+
+-- The NPC adapter validates the live session and uses its server-owned NPC ID.
+function TM42.API.claimNpcQuestReward(player, npcID, missionID, rewardChoice, onDeferredReward)
+    if not isServer() or not player or not TM42.isValidMissionNpcID(npcID)
+        or getPlayerByOnlineID(player:getOnlineID()) ~= player or player:isDead()
+        or type(missionID) ~= "string" then return end
+    local mission = TM42.getMissionById(missionID)
+    if not mission or mission.type ~= "talk" or mission.npcID ~= npcID then return end
+    onClientCommand(TM42.Module, "CompleteMission", player, {
+        missionID = missionID, rewardChoice = rewardChoice
+    }, npcID, onDeferredReward)
 end
 
 -- Emboscada (reach + ambushCount): o servidor controla contagem, spawn e extermino.
@@ -3002,7 +3082,9 @@ Events.OnTick.Add(onReachTick)
 Events.OnTick.Add(onGlobalTick)
 Events.OnTick.Add(onFactionMissionTick)
 
-Events.OnClientCommand.Add(onClientCommand)
+Events.OnClientCommand.Add(function(module, command, player, args)
+    onClientCommand(module, command, player, args)
+end)
 Events.OnZombieDead.Add(onZombieDead)
 Events.OnZombieDead.Add(onAmbushZombieDead)
 Events.OnZombieDead.Add(onGlobalZombieDead)

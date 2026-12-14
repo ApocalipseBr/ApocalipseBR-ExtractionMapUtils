@@ -7,7 +7,7 @@ integration. Repository conventions live in [AGENTS.md](../AGENTS.md).
 
 ## Features
 
-- [ApocBR quest packs](features/apocbr-quest-packs.md): shared Lua registration, Discovery categories, and the Workshop engine-parts quest.
+- [ApocBR quest packs](features/apocbr-quest-packs.md) covers shared Lua registration, Discovery categories, and the Workshop quests with Carlos.
 
 - [Courier recovery startup hotfix](hotfixes/wallet-courier-recovery-kahlua.md): fixes the unavailable `next()` call that blocked market persistence after polling removal.
 
@@ -78,6 +78,10 @@ Future event activation and database integration should receive their own featur
 documents when designed. Mark proposals as planned until implemented.
 
 ## Hotfixes
+
+- [Boat parking stalls](hotfixes/boat-parking-stall-registration.md) fixes the world-load error after the Tsar library removed its zone loader.
+
+- [Carlos quest offer recovery](hotfixes/carlos-repeatable-quest-offer.md) keeps the Engine Parts dialogue available for rediscovery.
 
 - [Wallet exact-item fulfillment](hotfixes/wallet-exact-item-fulfillment.md) requires a native snapshot for market purchases and recoveries.
 

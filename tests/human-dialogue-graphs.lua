@@ -123,6 +123,93 @@ command("Arrive",{id=1024,token=8})
 check(cancels==2 and failureLog:find("AFTER_RESPONSE_FAILED",1,true) and failureLog:find("after response test failure",1,true), "post-response exceptions are logged and cancel reservations")
 ApocExtractionMapUtils.logOperation=operationLog
 
+-- The published quest choice can be selected repeatedly, including with legacy dialogue facts.
+local missionID = "apocbrquests_engine_parts"
+local unlockCalls, discoveries = {}, {}
+local firstPlayer = player
+local secondPlayer = { getOnlineID = function() return 2 end }
+local online = { firstPlayer, secondPlayer }
+function getPlayerByOnlineID(id) return online[id] end
+local legacyFlags = { [1] = { accepted_engine_parts = true } }
+local questGraph = G.prepare({id="quest",revision=1,entryNode="root",nodes={
+    root={id="root",texts=texts("Carlos"),options={{id="ask",nextNode="root",texts=texts("Work")}}}}})
+local function questView(p)
+    return G.public(questGraph, "root", legacyFlags[p:getOnlineID()] or {})
+end
+ApocBRHumanAPI.dialogueRoster=function(p)
+    local view = questView(p)
+    return {{id=1024,key="guide",name="Guide",dialogue=view,options=view.nodes.root.options}}
+end
+local lastQuestSequence = 0
+ApocBRHumanAPI.dialogueBegin=function(p,id,revision,node,option)
+    lastQuestSequence = 0
+    return {id=id,key="guide",name="Guide",token=8}
+end
+ApocBRHumanAPI.dialogueView=questView
+ApocBRHumanAPI.dialogueSelect=function(p,id,token,node,revision,option,sequence)
+    if sequence ~= lastQuestSequence + 1 then return {error="unavailable"} end
+    return {action={id="themission.unlock."..missionID,responsePrefix="quest.engine_parts"},option=option,sequence=sequence}
+end
+local failCompletion = false
+local outcomes = {}
+ApocBRHumanAPI.dialogueComplete=function(p,id,token,outcome)
+    outcomes[#outcomes+1] = outcome
+    if failCompletion then return {error="unavailable"} end
+    lastQuestSequence = outcome.sequence
+    return {dialogue=questView(p),option="ask",sequence=outcome.sequence,response="Quest response"}
+end
+local function beginQuest()
+    command("Begin",{id=1024,request=6,dialogueRevision=1,node="root",option="ask",missionID="forged"})
+end
+local function selectQuest(sequence)
+    command("Select",{id=1024,token=8,sequence=sequence,dialogueRevision=1,node="root",
+        option="ask",missionID="forged"})
+end
+beginQuest()
+command("Arrive",{id=1024,token=8,missionID="forged"})
+check(not outcomes[1].success and outcomes[1].responsePool=="quest.engine_parts.unavailable"
+    and not discoveries[1], "missing TheMission leaves the choice available despite a legacy flag")
+
+local catalogReady = false
+TM42 = { API = { unlockMission = function(p, id)
+    unlockCalls[#unlockCalls+1] = p
+    check(id==missionID, "mission ID comes from the authored action, not the command")
+    if not catalogReady then return false, "catalog_unavailable" end
+    local account = p:getOnlineID()
+    local changed = not discoveries[account]
+    discoveries[account] = true
+    return true, changed
+end } }
+selectQuest(2)
+check(not outcomes[2].success and not discoveries[1], "API failure leaves the choice retryable")
+catalogReady, failCompletion = true, true
+selectQuest(3)
+check(discoveries[1], "response completion failure leaves the discovery intact")
+failCompletion = false
+beginQuest()
+command("Arrive",{id=1024,token=8})
+check(outcomes[4].success and outcomes[4].responsePool=="quest.engine_parts.success",
+    "retry succeeds when the mission was already discovered")
+local _, questContents = W.receive(nil,sent[#sent].args.contentFrame)
+check(#questContents[1].dialogue.nodes.root.options==1, "the panel keeps the quest option after a successful response")
+local callsAfterSuccess = #unlockCalls
+selectQuest(1)
+check(#unlockCalls==callsAfterSuccess and sent[#sent].command=="HumanRejected",
+    "a stale dialogue sequence still cannot invoke the action")
+command("Close",{id=1024,token=8})
+player = { getOnlineID = firstPlayer.getOnlineID }
+online[1] = player
+discoveries[1] = nil
+beginQuest()
+command("Arrive",{id=1024,token=8})
+check(#unlockCalls==callsAfterSuccess+1 and discoveries[1] and outcomes[5].success,
+    "the returning player can recover discovery even with a legacy earned flag")
+player = secondPlayer
+beginQuest()
+command("Arrive",{id=1024,token=8})
+check(discoveries[2] and unlockCalls[#unlockCalls]==secondPlayer,
+    "another player can still unlock the quest independently")
+
 -- Large UTF-8 content splits into bounded frames and installs atomically.
 local actors={}
 for i=1,18 do

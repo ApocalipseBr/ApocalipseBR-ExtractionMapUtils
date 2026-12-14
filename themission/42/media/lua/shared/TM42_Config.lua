@@ -221,6 +221,11 @@ TM42.Categories = {
         nameKey = "IGUI_TM42_Cat_Reach",
         descKey = "IGUI_TM42_Cat_Reach_Desc",
         sandboxOption = "EnableReachCategory"
+    },
+    {
+        id = "talk",
+        nameKey = "IGUI_TM42_Cat_Talk",
+        descKey = "IGUI_TM42_Cat_Talk_Desc"
     }
 }
 
@@ -265,6 +270,13 @@ TM42.MissionTypeData = {
         progressTextKey = "IGUI_TM42_Progress_Reach",
         badgeColor = { r = 0.66, g = 0.45, b = 0.86, a = 1 },
         fallbackLetter = "L",
+        displayDecimals = 0
+    },
+    talk = {
+        targetTextKey = "IGUI_TM42_Target_Talk",
+        progressTextKey = "IGUI_TM42_Progress_Talk",
+        badgeColor = { r = 0.81, g = 0.50, b = 0.29, a = 1 },
+        fallbackLetter = "T",
         displayDecimals = 0
     }
 }
@@ -817,6 +829,10 @@ function TM42.normalizeTrailKind(kind)
     return nil
 end
 
+function TM42.isValidMissionNpcID(id)
+    return type(id) == "string" and #id <= 160 and id:match("^[%w_.%-]+$") ~= nil
+end
+
 local function normalizeMissionDefinition(sourceMission, sourceName)
     if type(sourceMission) ~= "table" then
         return nil
@@ -933,6 +949,16 @@ local function normalizeMissionDefinition(sourceMission, sourceName)
         return nil
     end
 
+    if mission.type == "talk" then
+        mission.npcID = mission.npcID or objective.npcID
+        if not TM42.isValidMissionNpcID(mission.npcID) then
+            return nil
+        end
+        local npcName = mission.npcName or objective.npcName
+        mission.npcName = type(npcName) == "string" and npcName ~= "" and npcName or nil
+        mission.targetCount = 1
+    end
+
     if mission.type == "reach" then
         local gx = tonumber(mission.targetX or objective.x)
         local gy = tonumber(mission.targetY or objective.y)
@@ -992,8 +1018,20 @@ end
 
 -- Atualiza listas, cache, UI ou registro de missoes com os dados atuais.
 local function mergeMissionDefinitions(baseMission, overrideMission, sourceName)
+    overrideMission = overrideMission or {}
     local merged = deepCopy(baseMission or {})
-    assignTableValues(merged, overrideMission or {})
+    assignTableValues(merged, overrideMission)
+    -- Older editor saves may still contain the item bundle from before a quest gained choices.
+    if baseMission and baseMission.chooseItemReward == true and not overrideMission.chooseItemReward then
+        merged.rewards = deepCopy(baseMission.rewards)
+    end
+    -- A reward revision lets authored reward changes supersede older editor snapshots.
+    if baseMission and baseMission.rewardRevision and baseMission.rewardRevision ~= overrideMission.rewardRevision then
+        for _, field in ipairs({ "rewards", "chooseItemReward", "coins", "xpPerk", "xpAmount", "rewardMode" }) do
+            merged[field] = deepCopy(baseMission[field])
+        end
+        merged.rewardRevision = baseMission.rewardRevision
+    end
     return normalizeMissionDefinition(merged, sourceName)
 end
 
@@ -1398,6 +1436,9 @@ function TM42.getMissionDiscoveryState(modData, mission)
         return "hidden"
     end
     if mission.hidden == false or (discoveries.missions and discoveries.missions[mission.id]) then
+        return "open"
+    end
+    if mission.discoverOnPrerequisite == true and TM42.isMissionCompleted(modData, mission.prerequisiteMissionID) then
         return "open"
     end
     return "unknown"
@@ -2222,6 +2263,8 @@ function TM42.applyMissionState(player, modData, state)
                 setSlotValue(modData, slotDef, "progress", progress)
             elseif mission.type == "reach" then
                 setSlotValue(modData, slotDef, "progress", progress)
+            elseif mission.type == "talk" and snapshot.talkNpcID == mission.npcID then
+                setSlotValue(modData, slotDef, "progress", progress)
             end
 
             slotIndex = slotIndex + 1
@@ -2749,7 +2792,7 @@ function TM42.getMissionRewards(mission)
         local poolItems = reward and reward.pool and TM42.getRewardPoolItems(reward.pool) or nil
         if reward and reward.type and TM42.isValidItemType(reward.type) then
             validRewards[#validRewards + 1] = reward
-        elseif reward and reward.pool and poolItems and #poolItems > 0 then
+        elseif not mission.chooseItemReward and reward and reward.pool and poolItems and #poolItems > 0 then
             validRewards[#validRewards + 1] = reward
         end
     end
@@ -2849,6 +2892,20 @@ function TM42.resolveMissionRewards(mission)
     end
 
     return resolvedRewards
+end
+
+-- Individual claims validate the selected full type against the registered mission.
+function TM42.resolvePersonalMissionRewards(mission, choice)
+    if not mission.chooseItemReward then
+        return TM42.resolveMissionRewards(mission)
+    end
+    if type(choice) ~= "string" then return nil end
+    for _, reward in ipairs(TM42.getMissionRewards(mission)) do
+        if reward.type == choice then
+            return { { type = reward.type, count = math.max(1, tonumber(reward.count) or 1) } }
+        end
+    end
+    return nil
 end
 
 -- Retorna ou resolve o dado usado pelo sistema de missoes.
@@ -2976,6 +3033,9 @@ function TM42.getMissionTargetText(mission)
     local typeData = TM42.getMissionTypeData(mission.type)
     if mission.type == "reach" then
         return getText(typeData.targetTextKey)
+    end
+    if mission.type == "talk" then
+        return getText(typeData.targetTextKey, TM42.resolveTextValue(mission.npcName, mission.npcID))
     end
 
     if mission.type == "gather" then

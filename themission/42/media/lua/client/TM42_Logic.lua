@@ -34,6 +34,7 @@ local syncState = {
     catalogReceived = false,
     stateReceived = false,
     lastSyncRevision = -1,
+    pendingDiscoveries = {},
     attempts = 0,
     nextRequestAtMs = 0
 }
@@ -496,6 +497,7 @@ local function resetSyncState()
     syncState.catalogReceived = false
     syncState.stateReceived = false
     syncState.pendingState = nil
+    syncState.pendingDiscoveries = {}
     syncState.lastSyncRevision = -1
     syncState.attempts = 0
     syncState.nextRequestAtMs = 0
@@ -597,7 +599,7 @@ function TM42.deliverXp(player, perkId, amount)
 end
 
 -- Executa uma acao de gameplay da missao, como aceitar, concluir, entregar ou consumir itens.
-local function giveSinglePlayerRewards(player, mission, grant)
+local function giveSinglePlayerRewards(player, mission, rewards, grant)
     local modData = TM42.getModData(player)
     local claims = modData[TM42.Keys.rewardClaims]
     if type(claims) ~= "table" then
@@ -606,7 +608,6 @@ local function giveSinglePlayerRewards(player, mission, grant)
     end
     local claim = claims[mission.id]
     if not claim then
-        local rewards = TM42.resolveMissionRewards(mission)
         if #rewards == 0 then return false, false end
         if not TM42.consumeGatherRequiredItems(player, mission) then return false, false end
         claim = {
@@ -846,8 +847,18 @@ local function onServerCommand(module, command, args)
         if not syncState.catalogReceived then
             local pendingRevision = tonumber(syncState.pendingState and syncState.pendingState.syncRevision)
             if revision and pendingRevision and revision < pendingRevision then return end
+            -- Preserve notices from snapshots replaced while waiting for the catalog.
+            if pendingRevision and revision and pendingRevision < revision then
+                local pendingID = syncState.pendingState.discoveredMissionID
+                if type(pendingID) == "string" then
+                    table.insert(syncState.pendingDiscoveries, pendingID)
+                end
+            end
             syncState.pendingState = args
             return
+        end
+        if revision and revision > syncState.lastSyncRevision and type(args.discoveredMissionID) == "string" then
+            table.insert(syncState.pendingDiscoveries, args.discoveredMissionID)
         end
         markServerSyncReceived("state")
         syncState.lastSyncRevision = revision or syncState.lastSyncRevision
@@ -862,6 +873,12 @@ local function onServerCommand(module, command, args)
         updatePersistSignature(player, modData)
         ensureTrackerVisible(player, modData)
         refreshUI()
+        for _, missionID in ipairs(syncState.pendingDiscoveries) do
+            if TM42_Toast and modData[TM42.Keys.discoveries].missions[missionID] then
+                TM42_Toast.show(TM42.getMissionById(missionID), true)
+            end
+        end
+        syncState.pendingDiscoveries = {}
         return
     end
 
@@ -1577,7 +1594,11 @@ function TM42.ClaimReward(missionID, rewardChoice)
     local plan = TM42.getRewardPlan(mission)
     local existingClaims = modData[TM42.Keys.rewardClaims]
     local existingClaim = type(existingClaims) == "table" and existingClaims[mission.id] or nil
-    local itemRewards = existingClaim and existingClaim.rewards or TM42.resolveMissionRewards(mission)
+    local itemRewards = existingClaim and existingClaim.rewards or TM42.resolvePersonalMissionRewards(mission, rewardChoice)
+    if not itemRewards then
+        notify(player, "bad", "IGUI_TM42_Halo_Rejected")
+        return
+    end
     local grant
     if existingClaim then
         grant = { items = true, coins = existingClaim.payCoins == true, xp = existingClaim.payXp == true }
@@ -1601,7 +1622,7 @@ function TM42.ClaimReward(missionID, rewardChoice)
     end
 
     if giveItems then
-        if not giveSinglePlayerRewards(player, mission, { coins = giveCoins, xp = giveXp }) then
+        if not giveSinglePlayerRewards(player, mission, itemRewards, { coins = giveCoins, xp = giveXp }) then
             persistMissionState(player, modData, true)
             notify(player, "neutral", "IGUI_TM42_Halo_RewardPending")
             refreshUI()

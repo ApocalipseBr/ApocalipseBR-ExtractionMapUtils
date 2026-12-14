@@ -19,6 +19,10 @@
 --   2 - getPlayerFactionName, onFactionMissionCompleted (missoes coletivas de faccao).
 --   3 - unlockMission para descobrir uma missao e a trilha dela no servidor.
 --   4 - registerQuestPack para carregar missoes Lua de mods complementares.
+--   5 - chooseItemReward para escolher um item da lista de recompensas pessoais.
+--   6 - objetivos de conversa e descoberta apos concluir o pre-requisito.
+--   7 - progresso e resgate de objetivos de conversa por sessoes de NPC no servidor.
+--   8 - missoes de conversa sem recompensa terminam ao abrir o dialogo.
 TM42 = TM42 or {}
 
 require "TM42_Config"
@@ -27,7 +31,7 @@ require "TM42_Wallet"
 TM42.API = TM42.API or {}
 local API = TM42.API
 
-API.VERSION = 4
+API.VERSION = 8
 
 -- Devolve o numero da versao da API (inteiro).
 function API.getVersion()
