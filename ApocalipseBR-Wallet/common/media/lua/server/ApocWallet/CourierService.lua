@@ -20,12 +20,15 @@ local function data()
     d.finished=d.finished or {}
     if not d.pendingPurchases then
         d.pendingPurchases={}
-        for id,order in pairs(d.purchases) do if order.state=='pending' or order.state=='paid' then d.pendingPurchases[id]=true end end
+        for id,order in pairs(d.purchases) do
+            if not order.invalidated and (order.state=='pending' or order.state=='paid') then d.pendingPurchases[id]=true end
+        end
     end
     return d
 end
 function Service.persistenceReady() return Store.ready() end
 local function persist(...) Store.persist(...) end
+local function active(job) return not job.invalidated and job.state~='complete' end
 Service.data=data
 Service.persist=persist
 local function idOK(id) return type(id)=='string' and #id>0 and #id<=160 and id:match('^[%w_.:%-]+$') end
@@ -118,13 +121,17 @@ function Service.delivery(user, receipt, destination, items, exact)
         if type(v)~='number' or v~=v or v%1~=0 or math.abs(v)>1000000 then return nil,'INVALID_DESTINATION' end
     end
     local d=data()
-    if d.receipts[receipt] then return d.receipts[receipt] end
+    local existing=d.receipts[receipt]
+    if existing then
+        if tonumber(existing)<=(d.orderResetV011 or 0) then return nil,'ORDER_INVALIDATED' end
+        return existing
+    end
     local units=0
     for _,sp in ipairs(items) do units=units+sp.count end
     local pending=0
     for _,j in pairs(d.jobs) do
-        if j.state~='complete' then pending=pending+1 end
-        if j.kind=='delivery' and j.owner==user and j.state=='waiting' and now()<j.due-APPROACH
+        if active(j) then pending=pending+1 end
+        if not j.invalidated and j.kind=='delivery' and j.owner==user and j.state=='waiting' and now()<j.due-APPROACH
             and j.x==destination.x and j.y==destination.y and j.z==destination.z
             and (j.units or 100)+units<=100 then
             for _,sp in ipairs(items) do j.items[#j.items+1]={type=sp.type,count=sp.count,blob=sp.blob,exact=sp.blob and true or nil} end
@@ -147,7 +154,7 @@ local function pickupJob(player)
     local d=data(); local user=owner(player); local position=coords(player)
     if not user or not position then return nil end
     for _,j in pairs(d.jobs) do
-        if j.kind=='pickup' and j.owner==user and j.state=='waiting'
+        if not j.invalidated and j.kind=='pickup' and j.owner==user and j.state=='waiting'
             and now()<j.due-APPROACH then
             j.x,j.y,j.z=position.x,position.y,position.z
             return j
@@ -180,6 +187,7 @@ function Service.pickup(player, requestId, items)
     if not context or context.status~='OK' or type(context.characterId)~='string' then return nil,'IDENTITY_UNAVAILABLE' end
     local d=data(); local receipt='pickup:'..context.characterId..':'..requestId
     if d.escrow[receipt] then
+        if d.escrow[receipt].invalidated then return nil,'ORDER_INVALIDATED' end
         if d.escrow[receipt].state=='cancelled' or d.escrow[receipt].state=='uncertain' then return nil,'ITEM_UNAVAILABLE' end
         return d.escrow[receipt].jobId
     end
@@ -187,7 +195,7 @@ function Service.pickup(player, requestId, items)
     -- objects whose native IDs might still appear in this inventory.
     if Service.reconcilePickup then Service.reconcilePickup(player) end
     local pending=0
-    for _,j in pairs(d.jobs) do if j.state~='complete' then pending=pending+1 end end
+    for _,j in pairs(d.jobs) do if active(j) then pending=pending+1 end end
     if pending>=256 then return nil,'COURIER_QUEUE_FULL' end
     local seen,encoded,bytes={},{},0
     for i,item in ipairs(items) do
@@ -302,7 +310,7 @@ local function recoverPickups(t)
     if not recoveryOwners then
         recoveryOwners={}
         for _,entry in pairs(data().escrow) do
-            if entry.state=='removing' and not recoveryOwners[entry.owner] then
+            if not entry.invalidated and entry.state=='removing' and not recoveryOwners[entry.owner] then
                 recoveryOwners[entry.owner]=true
                 pendingRecoveries=pendingRecoveries+1
             end
@@ -329,7 +337,7 @@ function Service.update()
     if not getCell() then return end
     local streamed,routes,handoffs=0,0,0
     for _,job in pairs(data().jobs) do
-        if job.state~='complete' and t>=job.due-APPROACH then
+        if active(job) and t>=job.due-APPROACH then
             -- Bound simultaneous forced streaming to one destination per update.
             local square=getCell():getGridSquare(job.x,job.y,job.z)
             if not square and streamed<1 then square=squareFor(job); streamed=streamed+1 end
@@ -366,7 +374,7 @@ function Service.reconcilePickup(player)
     local context=ApocBRModEntities and ApocBRModEntities.character(player)
     if not context or context.status~='OK' then return false end
     for receipt,entry in pairs(data().escrow) do
-        if entry.state=='removing' and entry.characterId==context.characterId then
+        if not entry.invalidated and entry.state=='removing' and entry.characterId==context.characterId then
             local verified={}
             local valid=true
             for _,spec in ipairs(entry.items) do

@@ -23,7 +23,9 @@ local function data()
             if l.state=='collecting' then d.market.collecting[id]=true end
             if l.state=='open' then d.market.openListings[id]=true end
         end
-        for id,tx in pairs(d.market.transactions) do if tx.state=='reserved' then d.market.pendingTransactions[id]=true end end
+        for id,tx in pairs(d.market.transactions) do
+            if not tx.invalidated and tx.state=='reserved' then d.market.pendingTransactions[id]=true end
+        end
         for id,e in pairs(d.market.credits) do if e.state=='pending' then e.id=id; d.market.pendingCredits[id]=true end end
     end
     if not d.market.expiredListings then
@@ -33,7 +35,9 @@ local function data()
     d.market.actions=d.market.actions or {}
     if not d.market.pendingActions then
         d.market.pendingActions={}
-        for id,a in pairs(d.market.actions) do if not a.done then d.market.pendingActions[id]=true end end
+        for id,a in pairs(d.market.actions) do
+            if not a.invalidated and not a.done then d.market.pendingActions[id]=true end
+        end
     end
     return d.market
 end
@@ -186,6 +190,7 @@ local function manage(player,args,c,command)
     local d=data(); local key=c.characterId..':manage:'..args.token
     local action=d.actions[key]
     if action then
+        if action.invalidated then return nil,'ITEM' end
         if action.command~=command or action.listingId~=tostring(args.listingId) then return nil,'INVALID' end
         if action.done then return action end
         return recover(action)
@@ -294,6 +299,7 @@ local function post(player,session,args,c)
     local existing
     if d.requests[request] then
         existing=d.listings[d.requests[request]]
+        if not existing or existing.state=='invalidated' then return nil,'ITEM' end
         if existing.price~=args.price or #existing.itemIds~=#args.itemIds then return nil,'INVALID' end
         for i,id in ipairs(args.itemIds) do if existing.itemIds[i]~=id then return nil,'INVALID' end end
         local escrow=Courier.data().escrow[existing.escrow]
@@ -355,6 +361,7 @@ local function buy(player,session,args,c)
     local d=data(); local txid=c.characterId..':'..args.token
     if d.transactions[txid] then
         local existing=d.transactions[txid]
+        if existing.invalidated then return nil,'SOLD' end
         if existing.listingId~=tostring(args.listingId) or #existing.indices~=args.count then return nil,'INVALID' end
         return existing
     end
@@ -536,7 +543,7 @@ function M.status(player,token,txid)
     M.lastStatus[player]=t
     local tx=data().transactions[txid]
     local c=identity(player)
-    if tx and c and tx.buyer.characterId==c.characterId then
+    if tx and not tx.invalidated and c and tx.buyer.characterId==c.characterId then
         local session=M.sessions[player]
         if session and session.characterId==c.characterId then
             session.command='MarketStatus'; session.silent=false

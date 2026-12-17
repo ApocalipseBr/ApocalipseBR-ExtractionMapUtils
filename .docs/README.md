@@ -12,6 +12,7 @@ integration. Repository conventions live in [AGENTS.md](../AGENTS.md).
 - [Courier recovery startup hotfix](hotfixes/wallet-courier-recovery-kahlua.md): fixes the unavailable `next()` call that blocked market persistence after polling removal.
 
 - [Wallet entity persistence](features/wallet-entity-persistence.md): pack dependency, scoped game_runtime.mod_data mapping, atomic market projections and asynchronous trade checkpoints.
+- [Wallet 0.1.1 order reset](features/wallet-0.1.1-order-reset.md) covers the one-time market cutover and shared-server rollout.
 
 - [Wallet native-save hotfix](hotfixes/wallet-native-moddata-save.md): fixes the unexposed Lua save call, interrupted-post recovery and misleading unavailable-cargo responses.
 

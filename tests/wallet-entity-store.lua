@@ -19,7 +19,7 @@ local function canonical(v)
     return '{'..table.concat(out,';')..'}'
 end
 local requests,responses,defined={},{},nil
-local localizedMarketSearch=false
+local localizedMarketSearch,sharedMarket=false,false
 local database,revision,busy=nil,0,false
 local lastMutation,lastBody,encodedValues=nil,nil,0
 ApocBRModEntities={
@@ -44,28 +44,39 @@ ApocBRModEntities={
     poll=function()local r=responses;responses={};return r end,
 }
 local legacyReads=0
-ModData={get=function()legacyReads=legacyReads+1;return {legacy='imported'}end}
+ModData={get=function()
+    legacyReads=legacyReads+1
+    return {legacy='imported',purchases={legacy={state='paid'}},pendingPurchases={legacy=true},
+        market={actions={legacy={done=false}},pendingActions={legacy=true},collecting={legacy=true}}}
+end}
 local function ack(status,commitUnknown)
     local request=table.remove(requests,1);assert(request,'expected asynchronous entity request')
     if request.action=='load' then
         local rows={}
         for _,row in pairs(database or {}) do rows[#rows+1]=copy(row) end
         responses[#responses+1]=database and {id=request.id,status='OK',records=rows,revision=tostring(revision),
-            localizedMarketSearch=localizedMarketSearch} or {id=request.id,status='NOT_FOUND'}
+            localizedMarketSearch=localizedMarketSearch,sharedMarket=sharedMarket} or {id=request.id,status='NOT_FOUND'}
     else
         local actual=status or 'OK'
+        local marketVersions={}
         if status=='OK' or status==nil or commitUnknown then
             local body=canonical(request.operations)
             if tostring(revision)==request.revision then
                 database=database or {}
                 for _,op in ipairs(request.operations) do
                     local key=op.collection..':'..op.key
+                    local previous=database[key]
                     database[key]=not op.deleted and copy(op) or nil
+                    if sharedMarket and op.collection=='market.listings' then
+                        check(op.marketExpected==(previous and previous.checksum or ''),'reset includes the observed listing checksum')
+                        marketVersions[op.key]='version-'..tostring(revision+1)
+                        database[key].checksum=marketVersions[op.key]
+                    end
                 end
                 revision=revision+1;lastMutation=request.token;lastBody=body
             elseif not (revision==tonumber(request.revision)+1 and request.token==lastMutation and body==lastBody) then actual='CONFLICT' end
         end
-        responses[#responses+1]={id=request.id,status=actual,revision=tostring(revision)}
+        responses[#responses+1]={id=request.id,status=actual,revision=tostring(revision),marketVersions=marketVersions}
     end
 end
 local S=require 'ApocWallet/EntityStore'
@@ -86,6 +97,9 @@ ack('OK');tick()
 check(S.ready() and S.data().legacy=='imported' and legacyReads==1,'one-time legacy import only on missing SQL row')
 check(requests[1].name=='ApocWallet.Couriers.v2','pack contract owns mutation document mapping')
 check(effects==0 and #requests==1 and requests[1].revision=='1' and #requests[1].operations==1,'effect waits for SQL acknowledgment with engine-owned scope')
+check(S.data().purchases.legacy.invalidated and S.data().market.actions.legacy.invalidated
+    and not S.data().pendingPurchases and not S.data().market.pendingActions and not S.data().market.collecting,
+    'native import persists invalidation and discards old work queues before admitting commands')
 check(not S.run('post',function()error('duplicate')end),'same token cannot create a parallel transaction')
 ack('OK');tick()
 check(effects==1 and done==0,'native handoff occurs after write-ahead commit, completion still waits')
@@ -227,7 +241,8 @@ check(sequence==before,'conflict does not bootstrap and resume stale queued clos
 database=nil;revision=0;ModData.get=function()return nil end
 ApocWallet.EntityStore=nil;package.loaded['ApocWallet/EntityStore']=nil
 S=require 'ApocWallet/EntityStore';S.update();ack();tick()
-check(not S.ready() and #requests==1 and #requests[1].operations==0,'empty scope does not activate before its initial head commits')
+check(not S.ready() and #requests==1 and #requests[1].operations==1
+    and requests[1].operations[1].key=='orderResetV011','empty scope commits the reset marker before activating')
 ack('OK');tick();check(S.ready() and S.revision=='1','empty scope initializes atomically')
 -- Persist a never-purchased listing, then load only the records SQL actually holds.
 S.run('unsold-seed',function()
@@ -297,4 +312,67 @@ responses[#responses+1]={id=request.id,status='OK',revision=tostring(revision+1)
 tick()
 check(effects==beforeRemote+1 and S.data().market.transactions.remote and not S.data().market.listings[publicId],
     'a fresh committed reservation releases its local continuation and evicts the foreign blob')
+
+-- Upgrade a pre-release SQL scope, with enough history to require multiple commits.
+local function seed(collection,key,value)
+    database[collection..':'..key]={collection=collection,key=key,payload=ApocBRModEntities.encode({value=value})}
+end
+local function reload()
+    for _,service in ipairs({'EntityStore','CourierService','PurchaseService','MarketService'}) do
+        ApocWallet[service]=nil
+        package.loaded['ApocWallet/'..service]=nil
+    end
+    S=require 'ApocWallet/EntityStore'
+    Courier=require 'ApocWallet/CourierService'
+    Purchase=require 'ApocWallet/PurchaseService'
+    Market=require 'ApocWallet/MarketService'
+    S.update();ack();tick()
+end
+database['$:orderResetV011']=nil
+sharedMarket=true
+seed('$','seq',70)
+seed('jobs','70',{kind='delivery',state='waiting',due=0})
+seed('receipts','expired-return','70')
+seed('purchases','old-order',{state='paid'})
+seed('escrow','old-pickup',{state='removing',owner='owner',characterId='character-a'})
+seed('market.transactions','old-reservation',{state='reserved'})
+seed('market.actions','old-return',{done=false})
+seed('market.credits','earned',{state='pending'})
+for id=2,40 do seed('market.listings',tostring(id),{state='open',units={{state='available'}}}) end
+for _,row in pairs(database) do
+    if row.collection=='market.listings' then row.checksum='before-reset' end
+end
+reload()
+check(not S.ready() and #requests[1].operations==32,'old work stays blocked while the first bounded reset batch is in flight')
+ack();tick()
+check(not S.ready() and not database['$:orderResetV011'],'a partial reset has no completion marker')
+-- Restart midway and recover from the remaining work, without writing the first batch again.
+table.remove(requests,1)
+reload()
+check(not S.ready() and #requests[1].operations<32,'restart resumes the incomplete reset')
+ack();tick()
+local reset=Courier.data()
+local market=Market.data()
+check(S.ready() and reset.orderResetV011==70 and reset.jobs['70'].invalidated and reset.escrow['old-pickup'].invalidated,
+    'the committed reset keeps historical courier IDs and cancels old job and pickup work')
+check(reset.purchases['old-order'].invalidated and not reset.pendingPurchases['old-order']
+    and not market.pendingActions['old-return'] and not market.pendingTransactions['old-reservation']
+    and market.pendingCredits.earned,'the rebuilt work queues exclude old orders but keep earned seller payouts')
+check(market.listings['1'].state=='invalidated' and market.listings['1'].previousState=='expired'
+    and market.listings['1'].units[1].blob=='original-item-blob'
+    and not market.expiredListings['1'] and not market.openListings['40'],'past listings retain cargo records outside both market indexes')
+local fresh,error
+ScriptManager={instance={getItem=function() return true end}}
+S.run('verify-courier-reset',function()
+    local destination={x=1,y=2,z=0}
+    local items={{type='Base.Axe',count=1}}
+    local old
+    old,error=Courier.delivery('owner','expired-return',destination,items,false)
+    check(not old and error=='ORDER_INVALIDATED','a pre-release recovery receipt cannot be replayed')
+    fresh=Courier.delivery('owner','new-delivery',destination,items,false)
+end)
+tick();ack();tick()
+check(fresh=='71','a new delivery receives the next ID')
+reload()
+check(S.ready() and #requests==0 and not Courier.data().jobs[fresh].invalidated,'a completed reset preserves post-upgrade work on restart')
 print('Passed '..checks..' mutation store, bounded-write and recovery checks.')

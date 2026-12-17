@@ -177,6 +177,34 @@ local function importLegacy(root)
         elseif key~='pendingPurchases' then S.touch('$',key) end
     end
 end
+local function invalidateOldOrders(importCount)
+    local count=0
+    for _,collection in ipairs({'jobs','escrow','purchases','market.transactions','market.actions','market.listings'}) do
+        for key,record in pairs(bucket(collection)) do
+            local listing=collection=='market.listings'
+            if listing and record.state~='invalidated' or not listing and not record.invalidated then
+                if listing then
+                    record.previousState=record.state
+                    record.state='invalidated'
+                else
+                    record.invalidated=true
+                end
+                S.touch(collection,key)
+                count=count+1
+                if not importCount and count==32 then S.persist(); count=0 end
+            end
+        end
+    end
+    -- Native snapshots can still contain derived queues from the old mod.
+    S.root.pendingPurchases=nil
+    S.root.market.collecting=nil
+    S.root.market.expiredListings=nil
+    S.root.market.pendingActions=nil
+    if importCount==100000 then S.persist() end
+    -- Preserve the sequence and reject old courier receipts, including completed jobs.
+    S.root.orderResetV011=S.root.seq or 0
+    S.persist('$','orderResetV011')
+end
 local function bootstrap()
     if S.loading or S.status=='blocked' or getTimestampMs()<S.nextAttempt then return end
     S.nextAttempt=getTimestampMs()+5000; S.loading=true
@@ -186,6 +214,7 @@ local function bootstrap()
         S.repository:load(function(result)
             local handled,reason=pcall(function()
             S.localizedMarketSearch=result.localizedMarketSearch==true
+            local importCount
             if result.status=='OK' then
                 S.shared=result.sharedMarket==true
                 local decoded,error=pcall(function()
@@ -203,20 +232,19 @@ local function bootstrap()
                 S.root={}; S.committed={}; S.dirty={}; S.revision='0'
                 local legacy=ModData and ModData.get and ModData.get('ApocWallet.Couriers.v1')
                 if legacy then importLegacy(Entities.decode(Entities.encode(legacy))) end
-                local count=0; for _ in pairs(S.dirty) do count=count+1 end
-                if count>100000 then S.status='blocked'; fail({status='LEGACY_IMPORT_TOO_LARGE'}); return end
+                importCount=0; for _ in pairs(S.dirty) do importCount=importCount+1 end
+                if importCount>100000 then S.status='blocked'; fail({status='LEGACY_IMPORT_TOO_LARGE'}); return end
             else fail(result); return end
-            S.loading=false; S.status='ready'; log('READY')
-            if result.status=='NOT_FOUND' then
+            S.loading=false; S.status='ready'
+            if S.root.orderResetV011==nil then
                 local task={key='initialize',thread=coroutine.create(function()
-                    local hasDirty=false; for _ in pairs(S.dirty) do hasDirty=true; break end
-                    if hasDirty then S.persist() else
-                        local task=S.active; task.operations={}; task.revision='0'; task.mutationId=Entities.newMutationId()
-                        save(task); coroutine.yield()
-                    end
+                    invalidateOldOrders(importCount)
                     S.initializing=false
+                    log('READY')
                 end)}
                 S.initializing=true; S.keys[task.key]=task; S.active=task; resume(task)
+            else
+                log('READY')
             end
             end)
             if not handled then S.status='blocked'; fail({status=reason}) end
@@ -237,6 +265,9 @@ function S.update()
             rejectQueued(task.failure); return
         elseif task.marketConflict then
             complete(task,false,'MARKET_CONFLICT')
+            if S.initializing then
+                S.status='blocked'; log('ORDER_RESET_CONFLICT'); rejectQueued('MARKET_CONFLICT'); return
+            end
         elseif task.ack then
             S.revision=task.ack
             local stale=false
@@ -249,7 +280,12 @@ function S.update()
                 end
             end
             task.operations=nil; task.ack=nil; task.inflight=false; task.marketVersions=nil
-            if stale then complete(task,false,'MARKET_CONFLICT') else resume(task) end
+            if stale then
+                complete(task,false,'MARKET_CONFLICT')
+                if S.initializing then
+                    S.status='blocked'; log('ORDER_RESET_CONFLICT'); rejectQueued('MARKET_CONFLICT'); return
+                end
+            else resume(task) end
         elseif task.reading then
             if task.readResult then resume(task) else return end
         elseif task.operations then

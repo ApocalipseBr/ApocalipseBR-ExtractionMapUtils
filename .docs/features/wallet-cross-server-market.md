@@ -63,6 +63,9 @@ reject untagged blobs until the origin upgrades them.
 
 ## Release
 
+For the Wallet 0.1.1 cutover, follow the
+[order reset rollout](wallet-0.1.1-order-reset.md).
+
 Use a coordinated maintenance window for all Wallet servers. Stop their JVMs,
 apply V60 through the manager's game-runtime Flyway datasource, install the
 matching Java agent and Wallet mod on all servers, and then restart them.

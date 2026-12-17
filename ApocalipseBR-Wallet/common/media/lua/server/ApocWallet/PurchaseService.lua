@@ -32,6 +32,7 @@ function Service.enqueue(context, user, destination, requestKey, quote, callback
     local id=context.characterId..':'..requestKey
     local old=d.purchases[id]
     if old then
+        if old.invalidated then return nil,'ORDER_INVALIDATED' end
         if old.amount~=quote.amount or old.reason~=quote.reason then return nil,'IDEMPOTENCY_CONFLICT' end
         if #old.items~=#quote.items then return nil,'IDEMPOTENCY_CONFLICT' end
         for i,sp in ipairs(quote.items) do
